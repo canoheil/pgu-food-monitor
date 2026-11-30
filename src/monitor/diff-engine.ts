@@ -1,18 +1,66 @@
-import type { NormalizedFoodOffering, NormalizedMeal } from "../pgu/types";
+import type {
+  NormalizedFoodOffering,
+  NormalizedMeal,
+} from "../pgu/types";
 import { contentHashOf, offeringKey } from "../pgu/normalizer";
-import type { FoodOfferingChange, MealDiff } from "./types";
+import type { FoodOfferingChange, MealConfigChange, MealDiff } from "./types";
 
-/** Fields of a food offering that are considered meaningful for change detection. */
-const COMPARED_FIELDS: Array<{ field: keyof NormalizedFoodOffering }> = [
-  { field: "foodName" },
-  { field: "selfName" },
-  { field: "foodType" },
-  { field: "price" },
-  { field: "showPrice" },
-  { field: "yarane" },
-  { field: "foodState" },
-  { field: "hasDailySale" },
+/**
+ * Offering fields considered meaningful for change detection. Every field of
+ * the normalized offering participates EXCEPT the identity fields themselves
+ * (date/mealId/foodId/selfId) — numeric fields are compared opaquely and are
+ * never interpreted as capacity or availability.
+ */
+const COMPARED_FIELDS: Array<keyof NormalizedFoodOffering> = [
+  "foodName",
+  "selfName",
+  "foodType",
+  "price",
+  "showPrice",
+  "yarane",
+  "foodState",
+  "hasDailySale",
+  "compounds",
+  "maxReserveCount",
 ];
+
+function sameValue(
+  field: keyof NormalizedFoodOffering,
+  a: NormalizedFoodOffering,
+  b: NormalizedFoodOffering,
+): boolean {
+  if (field === "pictureUrl") {
+    // Sorted arrays: compare element-wise (JSON keeps ordering canonical).
+    return JSON.stringify(a.pictureUrl) === JSON.stringify(b.pictureUrl);
+  }
+  return a[field] === b[field];
+}
+
+function sameMealConfig(prev: NormalizedMeal, curr: NormalizedMeal): boolean {
+  return (
+    prev.canChangeSelf === curr.canChangeSelf &&
+    prev.mealStateTitle === curr.mealStateTitle &&
+    JSON.stringify(prev.foodTypeMenu) === JSON.stringify(curr.foodTypeMenu) &&
+    JSON.stringify(prev.foodCountLimits) === JSON.stringify(curr.foodCountLimits)
+  );
+}
+
+function mealConfigDiff(prev: NormalizedMeal, curr: NormalizedMeal): MealConfigChange[] {
+  const changes: MealConfigChange[] = [];
+  if (prev.canChangeSelf !== curr.canChangeSelf) {
+    changes.push({ field: "canChangeSelf", from: prev.canChangeSelf, to: curr.canChangeSelf });
+  }
+  if (prev.mealStateTitle !== curr.mealStateTitle) {
+    changes.push({ field: "mealStateTitle", from: prev.mealStateTitle, to: curr.mealStateTitle });
+  }
+  if (JSON.stringify(prev.foodTypeMenu) !== JSON.stringify(curr.foodTypeMenu)) {
+    changes.push({ field: "foodTypeMenu", from: prev.foodTypeMenu, to: curr.foodTypeMenu });
+  }
+  if (JSON.stringify(prev.foodCountLimits) !== JSON.stringify(curr.foodCountLimits)) {
+    changes.push({ field: "foodCountLimits", from: prev.foodCountLimits, to: curr.foodCountLimits });
+  }
+  return changes;
+}
 
 /**
  * Pure, deterministic comparison of a meal's previous and current normalized
@@ -23,6 +71,9 @@ const COMPARED_FIELDS: Array<{ field: keyof NormalizedFoodOffering }> = [
  *   - reservationOpened: transition into RESERVATION_OPEN state.
  *   - stateChanged: any other internal-state transition (e.g. to
  *     OUTSIDE_SCHEDULE / UNKNOWN), excluding the above.
+ *   - mealConfigChanged: meal-level configuration (CanChangeSelf,
+ *     FoodCountLimit, FoodTypeMenu, state title) changed without a state or
+ *     food-content change.
  */
 export function diffMeal(prev: NormalizedMeal | null, curr: NormalizedMeal): MealDiff {
   const added: NormalizedFoodOffering[] = [];
@@ -46,10 +97,13 @@ export function diffMeal(prev: NormalizedMeal | null, curr: NormalizedMeal): Mea
         continue;
       }
       const fields: Array<{ field: string; from: unknown; to: unknown }> = [];
-      for (const { field } of COMPARED_FIELDS) {
-        if (p[field] !== o[field]) {
+      for (const field of COMPARED_FIELDS) {
+        if (!sameValue(field, p, o)) {
           fields.push({ field, from: p[field], to: o[field] });
         }
+      }
+      if (!sameValue("pictureUrl", p, o)) {
+        fields.push({ field: "pictureUrl", from: p.pictureUrl, to: o.pictureUrl });
       }
       if (fields.length > 0) {
         changed.push({ offering: o, previous: p, fields });
@@ -71,6 +125,7 @@ export function diffMeal(prev: NormalizedMeal | null, curr: NormalizedMeal): Mea
   const reservationOpened =
     !!prev && prev.internalState !== "RESERVATION_OPEN" && curr.internalState === "RESERVATION_OPEN";
   const stateChanged = !!prev && prev.internalState !== curr.internalState;
+  const mealConfigChanged = !!prev && !sameMealConfig(prev, curr);
 
   return {
     date: curr.date,
@@ -81,6 +136,8 @@ export function diffMeal(prev: NormalizedMeal | null, curr: NormalizedMeal): Mea
     menuPublished,
     reservationOpened,
     stateChanged,
+    mealConfigChanged,
+    mealConfigChanges: mealConfigChanged ? mealConfigDiff(prev!, curr) : [],
     fromState,
     toState,
     addedOfferings: added,

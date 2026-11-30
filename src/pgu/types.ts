@@ -96,6 +96,27 @@ export interface NormalizedFoodOffering {
   yarane: number;
   foodState: number;
   hasDailySale: boolean;
+  /** Opaque upstream text (ingredients). Compared as-is; no interpretation. */
+  compounds: string;
+  /** Picture URLs, sorted — order carries no meaning. */
+  pictureUrl: string[];
+  /** Opaque numeric limit copied from SelfMenu. NOT interpreted as capacity. */
+  maxReserveCount: number;
+}
+
+/** Meal-level menu category entry (FoodTypeMenu). `_Total` kept as opaque count. */
+export interface NormalizedFoodTypeMenu {
+  id: number;
+  name: string;
+  total: number;
+}
+
+/** Meal-level per-type numeric limits (FoodCountLimit). Values are opaque. */
+export interface NormalizedFoodCountLimit {
+  foodType: number;
+  priceType: number;
+  maxCount: number;
+  totalCount: number;
 }
 
 export interface NormalizedMeal {
@@ -107,5 +128,9 @@ export interface NormalizedMeal {
   mealStateTitle: string;
   hasPublishedMenu: boolean;
   internalState: MealInternalState;
+  /** Whether the user may switch cafeteria for this meal (CanChangeSelf). */
+  canChangeSelf: boolean;
+  foodTypeMenu: NormalizedFoodTypeMenu[];
+  foodCountLimits: NormalizedFoodCountLimit[];
   offerings: NormalizedFoodOffering[];
 }

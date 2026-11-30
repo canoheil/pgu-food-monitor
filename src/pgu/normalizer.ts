@@ -28,6 +28,12 @@ export function normalizeMeal(meal: ReservationMeal): NormalizedMeal {
         yarane: typeof self.Yarane === "number" ? self.Yarane : 0,
         foodState: food.FoodState ?? 0,
         hasDailySale: Boolean(self.HasDailySale),
+        compounds: typeof food.Compounds === "string" ? food.Compounds : "",
+        // Sorted: picture order is presentation noise, not a real change.
+        pictureUrl: [...(Array.isArray(food.PictureUrl) ? food.PictureUrl : [])].sort(),
+        // Opaque copy — stored and compared as a number, never read as capacity.
+        maxReserveCount:
+          typeof self.MaxReserveCount === "number" ? self.MaxReserveCount : 0,
       });
     }
   }
@@ -42,6 +48,19 @@ export function normalizeMeal(meal: ReservationMeal): NormalizedMeal {
       a.selfId - b.selfId,
   );
 
+  const foodTypeMenu = (Array.isArray(meal.FoodTypeMenu) ? meal.FoodTypeMenu : [])
+    .map((t) => ({ id: t.ID ?? 0, name: t.Name ?? "", total: t._Total ?? 0 }))
+    .sort((a, b) => a.id - b.id);
+
+  const foodCountLimits = (Array.isArray(meal.FoodCountLimit) ? meal.FoodCountLimit : [])
+    .map((c) => ({
+      foodType: c.FoodType ?? 0,
+      priceType: c.PriceType ?? 0,
+      maxCount: c.MaxCount ?? 0,
+      totalCount: c.TotalCount ?? 0,
+    }))
+    .sort((a, b) => a.foodType - b.foodType || a.priceType - b.priceType);
+
   const { internalState, hasPublishedMenu } = classifyMeal(meal);
 
   return {
@@ -53,6 +72,9 @@ export function normalizeMeal(meal: ReservationMeal): NormalizedMeal {
     mealStateTitle: meal.MealStateTitle ?? "",
     hasPublishedMenu,
     internalState,
+    canChangeSelf: Boolean(meal.CanChangeSelf),
+    foodTypeMenu,
+    foodCountLimits,
     offerings,
   };
 }
@@ -84,6 +106,9 @@ export function serializeNormalizedMeal(meal: NormalizedMeal): string {
     mealStateTitle: meal.mealStateTitle,
     hasPublishedMenu: meal.hasPublishedMenu,
     internalState: meal.internalState,
+    canChangeSelf: meal.canChangeSelf,
+    foodTypeMenu: meal.foodTypeMenu,
+    foodCountLimits: meal.foodCountLimits,
     offerings: meal.offerings,
   });
 }

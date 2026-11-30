@@ -6,12 +6,20 @@ export type EventType =
   | "STATE_CHANGED"
   | "FOOD_ADDED"
   | "FOOD_REMOVED"
-  | "FOOD_CHANGED";
+  | "FOOD_CHANGED"
+  | "MEAL_CONFIG_CHANGED";
 
 export interface FoodOfferingChange {
   offering: NormalizedFoodOffering;
   previous: NormalizedFoodOffering;
   fields: Array<{ field: string; from: unknown; to: unknown }>;
+}
+
+/** A meal-level (non-food) configuration field change. */
+export interface MealConfigChange {
+  field: string;
+  from: unknown;
+  to: unknown;
 }
 
 /** Result of comparing a previous (or absent) meal snapshot with the current one. */
@@ -24,6 +32,9 @@ export interface MealDiff {
   menuPublished: boolean;
   reservationOpened: boolean;
   stateChanged: boolean;
+  /** Meal-level config (CanChangeSelf, FoodCountLimit, FoodTypeMenu, title). */
+  mealConfigChanged: boolean;
+  mealConfigChanges: MealConfigChange[];
   fromState: MealInternalState | null;
   toState: MealInternalState;
   addedOfferings: NormalizedFoodOffering[];
@@ -53,6 +64,7 @@ export interface EventPayload {
   dayName: string;
   offerings?: NormalizedFoodOffering[];
   changes?: FoodOfferingChange[];
+  configChanges?: MealConfigChange[];
   fromState?: string | null;
   toState?: string;
   mealStateTitle?: string;
