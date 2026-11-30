@@ -8,6 +8,7 @@ import { PguClient } from "../src/pgu/client";
 import type { AppConfig } from "../src/config";
 import {
   buildMessages,
+  type ChatDeliveryOutcome,
   type InlineKeyboard,
   type TelegramNotifier,
   type TelegramSendResult,
@@ -32,6 +33,7 @@ const TABLES = [
   "meal_snapshots",
   "food_offerings",
   "notification_events",
+  "notification_deliveries",
   "monitor_runs",
   "monitor_flags",
 ] as const;
@@ -110,19 +112,44 @@ export function stubClientThrowing(err: Error): StubPguClient {
   });
 }
 
-/** Recording Telegram notifier; can simulate delivery failure. */
+/** One recorded sendEvents call. */
+export interface RecordedEventSend {
+  events: NotificationEventRecord[];
+  chatIds: string[];
+}
+
+/**
+ * Recording Telegram notifier with per-recipient failure control.
+ *
+ * - `failEvents` fails EVERY recipient (whole Telegram outage).
+ * - `failChats` fails only the listed recipients (partial delivery).
+ * - `texts` records messages that were accepted (for content assertions).
+ */
 export class FakeTelegramNotifier implements TelegramNotifier {
-  public attempts: NotificationEventRecord[][] = [];
+  public attempts: RecordedEventSend[] = [];
   public texts: string[][] = [];
   public alerts: string[] = [];
   public replies: Array<{ chatId: string; text: string }> = [];
   public failEvents = false;
+  public failChats = new Set<string>();
+  private seq = 1;
 
-  async sendEvents(events: NotificationEventRecord[]): Promise<number[]> {
-    this.attempts.push(events);
-    if (this.failEvents) throw new Error("telegram unavailable");
-    this.texts.push(buildMessages(events));
-    return events.map((_, i) => i + 1);
+  async sendEvents(
+    events: NotificationEventRecord[],
+    chatIds?: string[],
+  ): Promise<ChatDeliveryOutcome[]> {
+    const targets = chatIds ?? [];
+    this.attempts.push({ events, chatIds: targets });
+    const outcomes: ChatDeliveryOutcome[] = [];
+    for (const chatId of targets) {
+      const fail = this.failEvents || this.failChats.has(chatId);
+      const results: ChatDeliveryOutcome["results"] = events.map((ev) =>
+        fail ? { eventKey: ev.event_key, ok: false } : { eventKey: ev.event_key, ok: true, messageId: this.seq++ },
+      );
+      outcomes.push({ chatId, results });
+      if (!fail) this.texts.push(buildMessages(events));
+    }
+    return outcomes;
   }
 
   async sendAdminAlert(text: string): Promise<void> {

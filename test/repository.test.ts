@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import migrationSql from "../src/db/migrations/0001_init.sql?raw";
+import migration0001 from "../src/db/migrations/0001_init.sql?raw";
+import migration0002 from "../src/db/migrations/0002_notification_deliveries.sql?raw";
+import migration0003 from "../src/db/migrations/0003_revision_and_offering_fields.sql?raw";
 import { Repository } from "../src/db/repository";
 import { SCHEMA_SQL, applyMigrations, applySqlScript } from "../src/db/schema";
 import type { NormalizedFoodOffering } from "../src/pgu/types";
@@ -23,37 +25,40 @@ describe("schema and migrations", () => {
       "monitor_flags",
       "monitor_runs",
       "monitor_weeks",
+      "notification_deliveries",
       "notification_events",
     ]);
   });
 
-  it("the committed migration file applies and matches the canonical schema", async () => {
-    await resetDb();
-    const before = await objectNames();
-    // Applying the real migration file (idempotent) must not change anything.
-    await applySqlScript(env.DB, migrationSql);
-    const after = await objectNames();
-    expect(after).toEqual(before);
-    for (const table of [
-      "monitor_weeks",
-      "meal_snapshots",
-      "food_offerings",
-      "notification_events",
-      "monitor_runs",
-      "monitor_flags",
-    ]) {
-      expect(after).toContain(table);
+  it("the committed migrations produce the same schema as SCHEMA_SQL", async () => {
+    // Build from the raw migration files on a clean slate (ALTER-based
+    // migrations are one-shot under `wrangler d1 migrations apply`, so they
+    // only run against fresh tables here).
+    for (const table of APP_TABLES) {
+      await env.DB.prepare(`DROP TABLE IF EXISTS ${table}`).run();
     }
-    for (const index of [
-      "idx_meal_snapshots_week",
-      "idx_food_offerings_identity",
-      "idx_notification_events_key",
-      "idx_notification_events_status",
-    ]) {
-      expect(after).toContain(index);
+    await applySqlScript(env.DB, migration0001);
+    await applySqlScript(env.DB, migration0002);
+    await applySqlScript(env.DB, migration0003);
+    const migrated = await schemaSnapshot();
+
+    // Rebuild from SCHEMA_SQL alone: same tables, same columns, same indexes.
+    // Column ORDER may differ (ALTER TABLE appends), so columns are compared
+    // as sorted name sets per table.
+    for (const table of APP_TABLES) {
+      await env.DB.prepare(`DROP TABLE IF EXISTS ${table}`).run();
     }
-    // And the migration file is comment-only different from SCHEMA_SQL.
-    expect(stripSqlComments(migrationSql)).toBe(stripSqlComments(SCHEMA_SQL));
+    await applySqlScript(env.DB, SCHEMA_SQL);
+    const canonical = await schemaSnapshot();
+
+    expect(canonical).toEqual(migrated);
+    for (const table of APP_TABLES) {
+      expect(canonical[table]).toBeDefined();
+    }
+    // And SCHEMA_SQL itself stays idempotent.
+    const beforeRepeat = await objectNames();
+    await applySqlScript(env.DB, SCHEMA_SQL);
+    expect(await objectNames()).toEqual(beforeRepeat);
   });
 
   it("stores no personal-data columns anywhere", async () => {
@@ -62,6 +67,7 @@ describe("schema and migrations", () => {
       "meal_snapshots",
       "food_offerings",
       "notification_events",
+      "notification_deliveries",
       "monitor_runs",
       "monitor_flags",
     ];
@@ -145,6 +151,9 @@ describe("Repository — food offerings", () => {
     yarane: 150000,
     foodState: 0,
     hasDailySale: false,
+    compounds: "",
+    pictureUrl: [],
+    maxReserveCount: 1,
     ...over,
   });
 
@@ -210,27 +219,59 @@ describe("Repository — notification events", () => {
     expect(row).toMatchObject({ delivery_status: "delivered", delivered_at: "2026-11-30T10:01:00.000Z" });
   });
 
-  it("returns failed events and stale pending events for retry, never fresh pending", async () => {
+  it("returns failed or stale-pending deliveries for current admins, never delivered", async () => {
     const repo = new Repository(env.DB);
-    const now = "2026-11-30T12:00:00.000Z";
+    const staleBefore = "2026-11-30T11:50:00.000Z";
 
-    await repo.insertNotificationEvent(ev("failed-1", "failed"));
-    await repo.insertNotificationEvent(ev("delivered-1", "delivered"));
-    await repo.insertNotificationEvent({
-      ...ev("stale-pending"),
-      createdAt: "2026-11-30T10:00:00.000Z", // older than 10 minutes
-    });
-    await repo.insertNotificationEvent({
-      ...ev("fresh-pending"),
-      createdAt: "2026-11-30T11:59:00.000Z", // in-flight
-    });
+    const seed = async (
+      key: string,
+      rowStatus: "pending" | "delivered" | "failed",
+      rowUpdatedAt: string,
+      chatId = "1001",
+    ) => {
+      await repo.insertNotificationEvent(ev(key, rowStatus === "delivered" ? "delivered" : "pending"));
+      await repo.insertDeliveryRows(key, [chatId], rowUpdatedAt);
+      if (rowStatus !== "pending") {
+        await repo.markDeliveryRow(key, chatId, rowStatus, rowUpdatedAt, 7);
+      }
+    };
 
-    const retryable = await repo.getRetryableNotificationEvents(now, 10);
+    await seed("failed-1", "failed", "2026-11-30T11:40:00.000Z");
+    await seed("delivered-1", "delivered", "2026-11-30T11:40:00.000Z");
+    await seed("stale-pending", "pending", "2026-11-30T10:00:00.000Z");
+    await seed("fresh-pending", "pending", "2026-11-30T11:59:00.000Z");
+    await seed("other-chat", "failed", "2026-11-30T11:40:00.000Z", "9999");
+
+    const retryable = await repo.getRetryableDeliveryRows(staleBefore, ["1001"]);
     const keys = retryable.map((r) => r.event_key);
     expect(keys).toContain("failed-1");
     expect(keys).toContain("stale-pending");
     expect(keys).not.toContain("delivered-1");
     expect(keys).not.toContain("fresh-pending");
+    expect(keys).not.toContain("other-chat"); // recipient no longer in the admin set
+    expect(retryable.find((r) => r.event_key === "failed-1")).toMatchObject({ chat_id: "1001", status: "failed" });
+    expect(retryable.find((r) => r.event_key === "failed-1")?.payload).toBe("{}");
+  });
+
+  it("marks delivery rows and reads them per event", async () => {
+    const repo = new Repository(env.DB);
+    await repo.insertNotificationEvent(ev("k-delivery"));
+    await repo.insertDeliveryRows("k-delivery", ["1001", "1002"], "2026-11-30T10:00:00.000Z");
+
+    await repo.markDeliveryRow("k-delivery", "1001", "delivered", "2026-11-30T10:01:00.000Z", 55);
+    await repo.markDeliveryRow("k-delivery", "1002", "failed", "2026-11-30T10:01:00.000Z", null);
+
+    const rows = await repo.getDeliveryRows(["k-delivery"]);
+    expect(rows.map((r) => [r.chat_id, r.status, r.attempts])).toEqual([
+      ["1001", "delivered", 1],
+      ["1002", "failed", 1],
+    ]);
+    expect(rows.find((r) => r.chat_id === "1001")?.message_id).toBe(55);
+
+    // A delivered row is never rewritten by a later attempt marking.
+    await repo.markDeliveryRow("k-delivery", "1001", "failed", "2026-11-30T10:05:00.000Z", null);
+    const after = await repo.getDeliveryRows(["k-delivery"]);
+    expect(after.find((r) => r.chat_id === "1001")).toMatchObject({ status: "delivered", attempts: 1 });
   });
 });
 
@@ -286,6 +327,16 @@ describe("Repository — monitor runs and flags", () => {
   });
 });
 
+const APP_TABLES = [
+  "monitor_weeks",
+  "meal_snapshots",
+  "food_offerings",
+  "notification_events",
+  "notification_deliveries",
+  "monitor_runs",
+  "monitor_flags",
+] as const;
+
 async function objectNames(): Promise<string[]> {
   const res = await env.DB.prepare(
     `SELECT name FROM sqlite_master WHERE type IN ('table','index') AND name NOT LIKE 'sqlite_%' ORDER BY name`,
@@ -293,10 +344,18 @@ async function objectNames(): Promise<string[]> {
   return res.results.map((r) => r.name);
 }
 
-function stripSqlComments(sql: string): string {
-  return sql
-    .split("\n")
-    .map((line) => line.replace(/--.*$/, "").trim())
-    .filter((line) => line.length > 0)
-    .join("\n");
+/** Per-table sorted column names + index names (order-independent). */
+async function schemaSnapshot(): Promise<Record<string, { columns: string[]; indexes: string[] }>> {
+  const out: Record<string, { columns: string[]; indexes: string[] }> = {};
+  for (const table of APP_TABLES) {
+    const cols = await env.DB.prepare(`SELECT name FROM pragma_table_info(?)`).bind(table).all<{ name: string }>();
+    const idx = await env.DB.prepare(
+      `SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND name NOT LIKE 'sqlite_%' ORDER BY name`,
+    ).bind(table).all<{ name: string }>();
+    out[table] = {
+      columns: cols.results.map((c) => c.name).sort(),
+      indexes: idx.results.map((r) => r.name).sort(),
+    };
+  }
+  return out;
 }

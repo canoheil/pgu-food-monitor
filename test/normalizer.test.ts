@@ -27,6 +27,9 @@ function offering(overrides: Partial<NormalizedFoodOffering> = {}): NormalizedFo
     yarane: 150000,
     foodState: 0,
     hasDailySale: false,
+    compounds: "",
+    pictureUrl: [],
+    maxReserveCount: 1,
     ...overrides,
   };
 }

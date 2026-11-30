@@ -244,11 +244,16 @@ describe("TelegramNotifierImpl", () => {
     expect(client.sent).toHaveLength(0);
   });
 
-  it("throws when any delivery fails so the runner can mark events failed", async () => {
+  it("returns per-recipient outcomes instead of throwing when a delivery fails", async () => {
     const client = new FakeTelegramClient();
     client.nextOk = false;
     const notifier = new TelegramNotifierImpl(client, ["1001"], "https://x");
-    await expect(notifier.sendEvents([event("MENU_PUBLISHED", PUBLISHED_PAYLOAD)])).rejects.toThrow();
+    // Per-message failure is reported in the outcome; the runner marks the
+    // delivery row failed without losing the rest of the batch.
+    const outcomes = await notifier.sendEvents([event("MENU_PUBLISHED", PUBLISHED_PAYLOAD)]);
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]!.chatId).toBe("1001");
+    expect(outcomes[0]!.results.every((r) => r.ok === false)).toBe(true);
   });
 
   it("escapes HTML in admin alerts", async () => {
@@ -294,5 +299,50 @@ describe("HttpTelegramClient", () => {
     const res = await client.sendMessage("1001", "سلام");
     expect(res.ok).toBe(false);
     expect(res.error).toContain("network down");
+  });
+});
+
+describe("MEAL_CONFIG_CHANGED formatting", () => {
+  it("formats config changes with Persian labels and from → to values", () => {
+    const ev = event("MEAL_CONFIG_CHANGED", {
+      date: "1405/09/08",
+      mealId: 2,
+      mealName: "ناهار",
+      dayName: "شنبه",
+      mealStateTitle: "فعال",
+      configChanges: [
+        { field: "canChangeSelf", from: true, to: false },
+        { field: "foodCountLimits", from: [], to: [] },
+        { field: "foodTypeMenu", from: "الف", to: "ب" },
+      ],
+    });
+    const text = formatNotification([ev]);
+    expect(text).toContain("🔧 تغییر در تنظیمات وعده");
+    expect(text).toContain("امکان تغییر سلف: بله → خیر");
+    expect(text).toContain("محدودیت‌های تعداد: تغییر کرد");
+    expect(text).toContain("دسته‌بندی غذا: الف → ب");
+  });
+
+  it("formats an opaque maxReserveCount offering change with from → to digits", () => {
+    const ev = event("FOOD_CHANGED", {
+      date: "1405/09/08",
+      mealId: 2,
+      mealName: "ناهار",
+      dayName: "شنبه",
+      mealStateTitle: "فعال",
+      changes: [
+        {
+          offering: {
+            foodName: "چلو کباب کوبیده",
+            selfName: "سلف مرکزی",
+          },
+          fields: [{ field: "maxReserveCount", from: 1, to: 4 }],
+        },
+      ],
+    });
+    const text = formatNotification([ev]);
+    expect(text).toContain("🔁 تغییر در مشخصات غذا");
+    expect(text).toContain("چلو کباب کوبیده");
+    expect(text).toContain("۱ → ۴");
   });
 });

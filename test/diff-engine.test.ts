@@ -288,3 +288,56 @@ describe("diffMeal — false-positive guards", () => {
     }
   });
 });
+
+describe("diffMeal — meal configuration changes", () => {
+  it("detects a FoodCountLimit numeric change as a meal config change", () => {
+    const base = normalizedWeek(publishedWeek);
+    const raw = rawClone(publishedWeek);
+    raw[0]!.Meals.find((m) => m.MealId === 2)!.FoodCountLimit[0]!.MaxCount = 3;
+    const diff = diffMeal(findMeal(base, DATE, 2), findMeal(normalizeWeek(raw), DATE, 2));
+
+    expect(diff.mealConfigChanged).toBe(true);
+    expect(diff.mealConfigChanges).toEqual([
+      {
+        field: "foodCountLimits",
+        from: [{ foodType: 2, priceType: 1, maxCount: 0, totalCount: 100 }],
+        to: [{ foodType: 2, priceType: 1, maxCount: 3, totalCount: 100 }],
+      },
+    ]);
+    // No food-level noise: the menu itself is untouched.
+    expect(diff.addedOfferings).toEqual([]);
+    expect(diff.removedOfferings).toEqual([]);
+    expect(diff.changedOfferings).toEqual([]);
+    expect(diff.menuPublished).toBe(false);
+    expect(diff.stateChanged).toBe(false);
+  });
+
+  it("detects a SelfMenu MaxReserveCount change as an opaque offering change", () => {
+    const base = normalizedWeek(publishedWeek);
+    const raw = rawClone(publishedWeek);
+    raw[0]!.Meals.find((m) => m.MealId === 2)!.FoodMenu[0]!.SelfMenu[0]!.MaxReserveCount = 4;
+    const diff = diffMeal(findMeal(base, DATE, 2), findMeal(normalizeWeek(raw), DATE, 2));
+
+    expect(diff.changedOfferings).toHaveLength(1);
+    expect(diff.changedOfferings[0]!.fields).toEqual([
+      { field: "maxReserveCount", from: 1, to: 4 },
+    ]);
+    // Capacity numbers are stored and compared opaquely — no meal-level event.
+    expect(diff.mealConfigChanged).toBe(false);
+    expect(diff.addedOfferings).toEqual([]);
+    expect(diff.removedOfferings).toEqual([]);
+  });
+
+  it("ignores DayState changes (UI state, not a menu signal)", () => {
+    const base = normalizedWeek(publishedWeek);
+    const raw = rawClone(publishedWeek);
+    raw[0]!.DayState = 99;
+    const diff = diffMeal(findMeal(base, DATE, 2), findMeal(normalizeWeek(raw), DATE, 2));
+
+    expect(diff.contentChanged).toBe(false);
+    expect(diff.menuPublished).toBe(false);
+    expect(diff.stateChanged).toBe(false);
+    expect(diff.mealConfigChanged).toBe(false);
+    expect(diff.changedOfferings).toEqual([]);
+  });
+});

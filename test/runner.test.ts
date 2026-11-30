@@ -172,8 +172,8 @@ describe("runMonitor — baseline and publication", () => {
     expect(second.result.eventsGenerated).toBe(21);
     expect(second.result.eventsDelivered).toBe(21);
     expect(second.telegram.attempts).toHaveLength(1);
-    expect(second.telegram.attempts[0]).toHaveLength(21);
-    expect(second.telegram.attempts[0]!.every((e) => e.event_type === "MENU_PUBLISHED")).toBe(true);
+    expect(second.telegram.attempts[0]!.events).toHaveLength(21);
+    expect(second.telegram.attempts[0]!.events.every((e) => e.event_type === "MENU_PUBLISHED")).toBe(true);
 
     const message = second.telegram.texts[0]!.join("\n");
     expect(message).toContain("🍽️ برنامه غذایی هفته آینده منتشر شد!");
@@ -200,7 +200,7 @@ describe("runMonitor — baseline and publication", () => {
 
     expect(result.eventsGenerated).toBe(2);
     expect(result.eventsDelivered).toBe(2);
-    const events = telegram.attempts[0]!;
+    const events = telegram.attempts[0]!.events;
     expect(events.map((e) => `${e.date}|${e.meal_id}`)).toEqual(["1405/09/08|2", "1405/09/09|3"]);
     expect(events.every((e) => e.event_type === "MENU_PUBLISHED")).toBe(true);
 
@@ -238,7 +238,7 @@ describe("runMonitor — baseline and publication", () => {
     });
     const { result, telegram } = await run({ client: stubClientWith(mutated) });
     expect(result.eventsGenerated).toBe(1);
-    const ev = telegram.attempts[0]![0]!;
+    const ev = telegram.attempts[0]!.events[0]!;
     expect(ev.event_type).toBe("FOOD_ADDED");
     expect(ev.payload).toContain("پیتزا مخصوص");
   });
@@ -250,7 +250,7 @@ describe("runMonitor — baseline and publication", () => {
     removed[0]!.Meals.find((m) => m.MealId === 2)!.FoodMenu.splice(0, 1);
     const r1 = await run({ client: stubClientWith(removed) });
     expect(r1.result.eventsGenerated).toBe(1);
-    expect(r1.telegram.attempts[0]![0]!.event_type).toBe("FOOD_REMOVED");
+    expect(r1.telegram.attempts[0]!.events[0]!.event_type).toBe("FOOD_REMOVED");
 
     const repriced = structuredClone(removed);
     const lunch = repriced[0]!.Meals.find((m) => m.MealId === 2)!;
@@ -285,7 +285,7 @@ describe("runMonitor — baseline and publication", () => {
     });
     const r2 = await run({ client: stubClientWith(repriced) });
     expect(r2.result.eventsGenerated).toBe(1);
-    expect(r2.telegram.attempts[0]![0]!.event_type).toBe("FOOD_ADDED");
+    expect(r2.telegram.attempts[0]!.events[0]!.event_type).toBe("FOOD_ADDED");
   });
 });
 
@@ -439,7 +439,7 @@ describe("runMonitor — delivery reliability", () => {
     expect(retried.eventsGenerated).toBe(0);
     expect(retried.eventsDelivered).toBe(21);
     expect(healthyTelegram.attempts).toHaveLength(1);
-    expect(healthyTelegram.attempts[0]).toHaveLength(21);
+    expect(healthyTelegram.attempts[0]!.events).toHaveLength(21);
 
     const deliveredRows = await env.DB.prepare(
       `SELECT COUNT(*) AS n FROM notification_events WHERE delivery_status = 'delivered'`,
@@ -494,5 +494,185 @@ describe("runMonitor — delivery reliability", () => {
     expect(failedRows!.n).toBe(21);
     // Lock released so the next cycle can run.
     expect(await repo().getFlag("active_run_started_at")).toBe("");
+  });
+});
+
+describe("runMonitor — per-recipient delivery", () => {
+  it("delivers per recipient: a failing chat blocks nobody and is retried alone", async () => {
+    const twoChats = makeConfig({
+      telegram: { ...makeConfig().telegram, adminChatIds: ["1001", "1002"] },
+    });
+    await run({ client: stubClientWith(unpublishedWeek), config: twoChats });
+
+    // One recipient is down: partial delivery.
+    const first = new FakeTelegramNotifier();
+    first.failChats.add("1002");
+    const r1 = await runMonitor({
+      db: env.DB,
+      client: stubClientWith(publishedWeek),
+      telegram: first,
+      config: twoChats,
+      now: new Date("2026-11-30T12:05:00.000Z"),
+    });
+    expect(r1.eventsGenerated).toBe(21);
+    expect(r1.eventsDelivered).toBe(0); // not every recipient has it yet
+
+    const byChat = await env.DB.prepare(
+      `SELECT chat_id, status, COUNT(*) AS n FROM notification_deliveries
+        GROUP BY chat_id, status ORDER BY chat_id, status`,
+    ).all<{ chat_id: string; status: string; n: number }>();
+    expect(byChat.results).toEqual([
+      { chat_id: "1001", status: "delivered", n: 21 },
+      { chat_id: "1002", status: "failed", n: 21 },
+    ]);
+    const aggr = await env.DB.prepare(
+      `SELECT delivery_status, COUNT(*) AS n FROM notification_events GROUP BY delivery_status`,
+    ).all<{ delivery_status: string; n: number }>();
+    expect(aggr.results).toEqual([{ delivery_status: "failed", n: 21 }]);
+
+    // Next cycle: retry goes ONLY to the recipient that failed.
+    const second = new FakeTelegramNotifier();
+    const r2 = await runMonitor({
+      db: env.DB,
+      client: stubClientWith(publishedWeek),
+      telegram: second,
+      config: twoChats,
+      now: new Date("2026-11-30T12:10:00.000Z"),
+    });
+    expect(r2.eventsGenerated).toBe(0); // snapshots already advanced
+    expect(r2.eventsDelivered).toBe(21);
+    expect(second.attempts).toHaveLength(1);
+    expect(second.attempts[0]!.chatIds).toEqual(["1002"]); // 1001 NOT re-sent
+    expect(second.attempts[0]!.events).toHaveLength(21);
+
+    // Exactly 21 events, every delivery row delivered, no duplicates.
+    const events = await env.DB.prepare(`SELECT COUNT(*) AS n FROM notification_events`).first<{ n: number }>();
+    expect(events!.n).toBe(21);
+    const rows = await env.DB.prepare(
+      `SELECT status, COUNT(*) AS n FROM notification_deliveries GROUP BY status`,
+    ).all<{ status: string; n: number }>();
+    expect(rows.results).toEqual([{ status: "delivered", n: 42 }]);
+    const finalAggr = await env.DB.prepare(
+      `SELECT delivery_status, COUNT(*) AS n FROM notification_events GROUP BY delivery_status`,
+    ).all<{ delivery_status: string; n: number }>();
+    expect(finalAggr.results).toEqual([{ delivery_status: "delivered", n: 21 }]);
+  });
+
+  it("lets exactly one of two simultaneous runs acquire the lock", async () => {
+    await run({ client: stubClientWith(unpublishedWeek) });
+
+    const [a, b] = await Promise.all([
+      runMonitor({
+        db: env.DB,
+        client: stubClientWith(publishedWeek),
+        telegram: new FakeTelegramNotifier(),
+        config: makeConfig(),
+        now: new Date("2026-11-30T12:05:00.000Z"),
+      }),
+      runMonitor({
+        db: env.DB,
+        client: stubClientWith(publishedWeek),
+        telegram: new FakeTelegramNotifier(),
+        config: makeConfig(),
+        now: new Date("2026-11-30T12:05:00.000Z"),
+      }),
+    ]);
+
+    const statuses = [a.status, b.status].sort();
+    expect(statuses).toEqual(["overlapping", "success"]);
+    const winner = a.status === "success" ? a : b;
+    const loser = a.status === "success" ? b : a;
+    expect(loser.errorCode).toBe("OVERLAP");
+    expect(winner.eventsGenerated).toBe(21);
+    // Winner released the lock for subsequent cycles.
+    expect(await repo().getFlag("active_run_started_at")).toBe("");
+
+    // An expired lock is reclaimed by the next run.
+    await repo().setFlag("active_run_started_at", "2026-11-30T11:00:00.000Z", "2026-11-30T11:00:00.000Z");
+    const next = await runMonitor({
+      db: env.DB,
+      client: stubClientWith(publishedWeek),
+      telegram: new FakeTelegramNotifier(),
+      config: makeConfig(),
+      now: new Date("2026-11-30T12:20:00.000Z"),
+    });
+    expect(next.status).toBe("success");
+  });
+
+  it("recovers notifications after failed deliveries and crashed runs", async () => {
+    await run({ client: stubClientWith(unpublishedWeek) });
+
+    // 1) Telegram outage: every delivery fails, nothing is lost.
+    const down = new FakeTelegramNotifier();
+    down.failEvents = true;
+    const failed = await runMonitor({
+      db: env.DB,
+      client: stubClientWith(publishedWeek),
+      telegram: down,
+      config: makeConfig(),
+      now: new Date("2026-11-30T12:05:00.000Z"),
+    });
+    expect(failed.eventsGenerated).toBe(21);
+    expect(failed.eventsDelivered).toBe(0);
+    const failedCount = await env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM notification_events WHERE delivery_status = 'failed'`,
+    ).first<{ n: number }>();
+    expect(failedCount!.n).toBe(21);
+
+    // 2) Healthy cycle: the failed rows are retried exactly once.
+    const healthy = new FakeTelegramNotifier();
+    const recovered = await runMonitor({
+      db: env.DB,
+      client: stubClientWith(publishedWeek),
+      telegram: healthy,
+      config: makeConfig(),
+      now: new Date("2026-11-30T12:10:00.000Z"),
+    });
+    expect(recovered.eventsGenerated).toBe(0);
+    expect(recovered.eventsDelivered).toBe(21);
+    expect(healthy.attempts).toHaveLength(1);
+    expect(healthy.attempts[0]!.events).toHaveLength(21);
+
+    // 3) Simulate a crash that abandoned PENDING rows (never attempted, stale).
+    await env.DB.prepare(
+      `UPDATE notification_deliveries SET status = 'pending', updated_at = '2026-11-30T11:30:00.000Z'`,
+    ).run();
+    await env.DB.prepare(
+      `UPDATE notification_events SET delivery_status = 'pending', delivered_at = NULL`,
+    ).run();
+
+    // 4) Stale pending rows are recovered (crash recovery path).
+    const after = new FakeTelegramNotifier();
+    const crashRecovered = await runMonitor({
+      db: env.DB,
+      client: stubClientWith(publishedWeek),
+      telegram: after,
+      config: makeConfig(),
+      now: new Date("2026-11-30T12:20:00.000Z"),
+    });
+    expect(crashRecovered.eventsGenerated).toBe(0);
+    expect(crashRecovered.eventsDelivered).toBe(21);
+    expect(after.attempts).toHaveLength(1);
+    expect(after.attempts[0]!.events).toHaveLength(21);
+
+    // 5) A further cycle retries nothing.
+    const quiet = new FakeTelegramNotifier();
+    const done = await runMonitor({
+      db: env.DB,
+      client: stubClientWith(publishedWeek),
+      telegram: quiet,
+      config: makeConfig(),
+      now: new Date("2026-11-30T12:25:00.000Z"),
+    });
+    expect(done.eventsDelivered).toBe(0);
+    expect(quiet.attempts).toHaveLength(0);
+
+    // Final state: 21 events, all delivered exactly once.
+    const events = await env.DB.prepare(`SELECT COUNT(*) AS n FROM notification_events`).first<{ n: number }>();
+    expect(events!.n).toBe(21);
+    const delivered = await env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM notification_events WHERE delivery_status = 'delivered'`,
+    ).first<{ n: number }>();
+    expect(delivered!.n).toBe(21);
   });
 });
