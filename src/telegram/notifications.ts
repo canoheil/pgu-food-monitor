@@ -3,6 +3,7 @@ import { mealLabel, toPersianDigits } from "../utils/persian";
 import type {
   EventPayload,
   FoodOfferingChange,
+  MealConfigChange,
   NotificationEventRecord,
 } from "../monitor/types";
 
@@ -73,9 +74,27 @@ export class HttpTelegramClient implements TelegramClient {
 
 // --- Notifier interface + implementation ------------------------------------
 
+/**
+ * Outcome of delivering events to ONE recipient. Results are granular per
+ * event (an event maps to exactly one aggregated message), so a failure for
+ * one recipient or one message never invalidates successes elsewhere.
+ */
+export interface ChatDeliveryOutcome {
+  chatId: string;
+  results: Array<{ eventKey: string; ok: boolean; messageId?: number }>;
+}
+
 export interface TelegramNotifier {
-  /** Send a batch of notification events as one or more aggregated messages. */
-  sendEvents(events: NotificationEventRecord[]): Promise<number[]>;
+  /**
+   * Send a batch of notification events as aggregated messages.
+   *
+   * @param chatIds recipients to target; defaults to all configured admins.
+   *   Retries pass only the recipients that still need the events.
+   */
+  sendEvents(
+    events: NotificationEventRecord[],
+    chatIds?: string[],
+  ): Promise<ChatDeliveryOutcome[]>;
   /** Send a free-form alert to all admins (e.g. auth issues). */
   sendAdminAlert(text: string): Promise<void>;
   /** Send a reply to a specific chat (e.g. command responses). */
@@ -89,24 +108,37 @@ export class TelegramNotifierImpl implements TelegramNotifier {
     private readonly reservationUrl: string,
   ) {}
 
-  async sendEvents(events: NotificationEventRecord[]): Promise<number[]> {
+  async sendEvents(
+    events: NotificationEventRecord[],
+    chatIds?: string[],
+  ): Promise<ChatDeliveryOutcome[]> {
     if (events.length === 0) return [];
-    const messages = buildMessages(events);
+    const targets = chatIds && chatIds.length > 0 ? chatIds : this.adminChatIds;
+    const batches = buildMessageBatches(events);
     const keyboard: InlineKeyboard = {
       inline_keyboard: [[{ text: "مشاهده سامانه رزرو غذا", url: this.reservationUrl }]],
     };
-    const ids: number[] = [];
-    let anyFailed = false;
+    const outcomes: ChatDeliveryOutcome[] = [];
 
-    for (const text of messages) {
-      for (const chatId of this.adminChatIds) {
-        const r = await this.client.sendMessage(chatId, text, keyboard);
-        if (r.ok && r.messageId) ids.push(r.messageId);
-        else anyFailed = true;
+    for (const chatId of targets) {
+      const results: ChatDeliveryOutcome["results"] = [];
+      for (const batch of batches) {
+        let ok = false;
+        let messageId: number | undefined;
+        try {
+          const r = await this.client.sendMessage(chatId, batch.text, keyboard);
+          ok = r.ok && r.messageId !== undefined;
+          messageId = r.messageId;
+        } catch {
+          ok = false;
+        }
+        for (const eventKey of batch.eventKeys) {
+          results.push(ok && messageId !== undefined ? { eventKey, ok, messageId } : { eventKey, ok });
+        }
       }
+      outcomes.push({ chatId, results });
     }
-    if (anyFailed) throw new Error("one or more Telegram messages failed to send");
-    return ids;
+    return outcomes;
   }
 
   async sendAdminAlert(text: string): Promise<void> {
@@ -139,7 +171,28 @@ const FIELD_LABELS: Record<string, string> = {
   yarane: "یارانه",
   foodState: "وضعیت",
   hasDailySale: "فروش روزانه",
+  compounds: "ترکیبات",
+  pictureUrl: "تصاویر",
+  maxReserveCount: "سقف رزرو",
 };
+
+const MEAL_CONFIG_LABELS: Record<string, string> = {
+  canChangeSelf: "امکان تغییر سلف",
+  mealStateTitle: "عنوان وضعیت",
+  foodTypeMenu: "دسته‌بندی غذا",
+  foodCountLimits: "محدودیت‌های تعداد",
+};
+
+function describeConfigChange(c: MealConfigChange): string {
+  const label = MEAL_CONFIG_LABELS[c.field] ?? c.field;
+  const fmt = (v: unknown): string => {
+    if (typeof v === "boolean") return v ? "بله" : "خیر";
+    if (typeof v === "number") return toPersianDigits(v);
+    if (typeof v === "string") return escapeHtml(v);
+    return "تغییر کرد"; // opaque structures: value diff lives in the snapshot
+  };
+  return `${label}: ${fmt(c.from)} → ${fmt(c.to)}`;
+}
 
 function offeringLine(o: NormalizedFoodOffering): string {
   const price = o.price > 0 ? ` — ${toPersianDigits(o.price)} ریال` : "";
@@ -150,7 +203,7 @@ function offeringLine(o: NormalizedFoodOffering): string {
 function describeChange(c: FoodOfferingChange): string {
   const parts = c.fields.map((f) => {
     const label = FIELD_LABELS[f.field] ?? f.field;
-    if (f.field === "price" || f.field === "showPrice" || f.field === "yarane") {
+    if (typeof f.from === "number" && typeof f.to === "number") {
       return `${label}: ${toPersianDigits(String(f.from))} → ${toPersianDigits(String(f.to))}`;
     }
     return `${label}: ${escapeHtml(String(f.from))} → ${escapeHtml(String(f.to))}`;
@@ -198,6 +251,10 @@ function formatEventSection(ev: NotificationEventRecord): string {
       const lines = (payload.changes ?? []).map(describeChange).join("\n");
       return `🔁 تغییر در مشخصات غذا\n\n${header}\n${lines}`;
     }
+    case "MEAL_CONFIG_CHANGED": {
+      const lines = (payload.configChanges ?? []).map(describeConfigChange).join("\n");
+      return `🔧 تغییر در تنظیمات وعده\n\n${header}\n${lines}`;
+    }
     default:
       return `تغییر در ${escapeHtml(payload.mealName || ev.event_type)}`;
   }
@@ -210,23 +267,38 @@ export function formatNotification(events: NotificationEventRecord[]): string {
   return [title, ...events.map(formatEventSection)].join("\n\n");
 }
 
-/** Split events into Telegram-sized messages (limit ~4000 chars). */
-export function buildMessages(events: NotificationEventRecord[]): string[] {
+/** One Telegram-sized message plus the events it carries. */
+export interface MessageBatch {
+  text: string;
+  eventKeys: string[];
+}
+
+/**
+ * Split events into Telegram-sized messages (limit ~4000 chars), keeping the
+ * event→message partition so delivery results can be attributed per event.
+ */
+export function buildMessageBatches(events: NotificationEventRecord[]): MessageBatch[] {
   if (events.length === 0) return [];
   const title = "🔔 گزارش تغییرات برنامه غذایی";
-  const sections = events.map(formatEventSection);
   const MAX = 4000;
-  const messages: string[] = [];
-  let current = title;
-  for (const sec of sections) {
-    const next = `${current}\n\n${sec}`;
-    if (next.length > MAX && current !== title) {
-      messages.push(current);
-      current = `${title} (بخش بعدی)\n\n${sec}`;
+  const batches: MessageBatch[] = [];
+  let current: MessageBatch = { text: title, eventKeys: [] };
+
+  for (const ev of events) {
+    const section = formatEventSection(ev);
+    const next = `${current.text}\n\n${section}`;
+    if (next.length > MAX && current.eventKeys.length > 0) {
+      batches.push(current);
+      current = { text: `${title} (بخش بعدی)\n\n${section}`, eventKeys: [ev.event_key] };
     } else {
-      current = next;
+      current = { text: next, eventKeys: [...current.eventKeys, ev.event_key] };
     }
   }
-  messages.push(current);
-  return messages;
+  batches.push(current);
+  return batches;
+}
+
+/** Split events into Telegram-sized message strings. */
+export function buildMessages(events: NotificationEventRecord[]): string[] {
+  return buildMessageBatches(events).map((b) => b.text);
 }
