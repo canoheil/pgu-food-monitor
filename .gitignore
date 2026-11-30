@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+
+# Cloudflare / Wrangler
+.wrangler/
+.dev.vars
+.dev.vars.*
+.miniflare/
+cf-credentials.json
+
+# Secrets / local env
+.env
+.env.*
+*.local
+
+# Keep the example vars file trackable despite the .dev.vars.* pattern.
+!.dev.vars.example
+
+# Build output
+dist/
+build/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Coverage
+coverage/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
