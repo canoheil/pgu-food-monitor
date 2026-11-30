@@ -30,24 +30,28 @@ CREATE TABLE IF NOT EXISTS meal_snapshots (
   normalized_snapshot TEXT  NOT NULL,
   content_hash       TEXT    NOT NULL,
   last_updated_at    TEXT    NOT NULL,
+  revision           INTEGER NOT NULL DEFAULT 0,
   UNIQUE(week_key, date, meal_id)
 );
 
 CREATE TABLE IF NOT EXISTS food_offerings (
-  id             INTEGER PRIMARY KEY AUTOINCREMENT,
-  date           TEXT    NOT NULL,
-  meal_id        INTEGER NOT NULL,
-  food_id        INTEGER NOT NULL,
-  self_id        INTEGER NOT NULL,
-  food_name      TEXT,
-  self_name      TEXT,
-  food_type      INTEGER,
-  price          REAL,
-  show_price     INTEGER,
-  yarane         REAL,
-  food_state     INTEGER,
-  has_daily_sale INTEGER,
-  last_updated_at TEXT   NOT NULL,
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  date             TEXT    NOT NULL,
+  meal_id          INTEGER NOT NULL,
+  food_id          INTEGER NOT NULL,
+  self_id          INTEGER NOT NULL,
+  food_name        TEXT,
+  self_name        TEXT,
+  food_type        INTEGER,
+  price            REAL,
+  show_price       INTEGER,
+  yarane           REAL,
+  food_state       INTEGER,
+  has_daily_sale   INTEGER,
+  compounds        TEXT,
+  picture_url      TEXT,
+  max_reserve_count INTEGER,
+  last_updated_at  TEXT    NOT NULL,
   UNIQUE(date, meal_id, food_id, self_id)
 );
 
@@ -61,6 +65,19 @@ CREATE TABLE IF NOT EXISTS notification_events (
   created_at      TEXT    NOT NULL,
   delivered_at    TEXT,
   delivery_status TEXT    NOT NULL DEFAULT 'pending'
+);
+
+-- Per-recipient delivery state: a batch failing for one admin never causes
+-- redelivery to an admin that already succeeded (see 0002).
+CREATE TABLE IF NOT EXISTS notification_deliveries (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_key   TEXT    NOT NULL,
+  chat_id     TEXT    NOT NULL,
+  status      TEXT    NOT NULL DEFAULT 'pending',
+  message_id  INTEGER,
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  updated_at  TEXT    NOT NULL,
+  UNIQUE(event_key, chat_id)
 );
 
 CREATE TABLE IF NOT EXISTS monitor_runs (
@@ -85,6 +102,8 @@ CREATE INDEX IF NOT EXISTS idx_food_offerings_date_meal   ON food_offerings(date
 CREATE INDEX IF NOT EXISTS idx_food_offerings_identity    ON food_offerings(date, meal_id, food_id, self_id);
 CREATE INDEX IF NOT EXISTS idx_notification_events_key    ON notification_events(event_key);
 CREATE INDEX IF NOT EXISTS idx_notification_events_status ON notification_events(delivery_status);
+CREATE INDEX IF NOT EXISTS idx_notification_deliveries_status ON notification_deliveries(status);
+CREATE INDEX IF NOT EXISTS idx_notification_deliveries_event   ON notification_deliveries(event_key);
 `;
 
 /**
@@ -99,7 +118,11 @@ export async function applySqlScript(db: D1Database, sql: string): Promise<void>
   const statements = sql
     .split(";")
     .map((s) => s.trim())
-    .filter((s) => s.length > 0);
+    // Skip chunks that contain only whitespace/comments (e.g. a `;` inside a
+    // `--` comment splits a comment-only fragment away from its statement).
+    .filter((s) =>
+      s.split("\n").some((line) => line.replace(/--.*$/, "").trim().length > 0),
+    );
   if (statements.length === 0) return;
   await db.batch(statements.map((s) => db.prepare(s)));
 }
