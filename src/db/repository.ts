@@ -13,7 +13,20 @@ interface FoodOfferingRow {
   yarane: number;
   foodState: number;
   hasDailySale: number;
+  compounds: string | null;
+  picture_url: string | null;
+  max_reserve_count: number | null;
   last_updated_at: string;
+}
+
+function safeParsePictureUrl(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 export interface WeekRecord {
@@ -37,6 +50,24 @@ export interface MealSnapshotRow {
   normalized_snapshot: string;
   content_hash: string;
   last_updated_at: string;
+  /** Monotonic transition version; bumped whenever content_hash changes. */
+  revision: number;
+}
+
+/** Per-(event, admin chat) delivery state. */
+export interface NotificationDeliveryRow {
+  id: number;
+  event_key: string;
+  chat_id: string;
+  status: "pending" | "delivered" | "failed";
+  message_id: number | null;
+  attempts: number;
+  updated_at: string;
+}
+
+/** A retryable delivery joined with its parent event row. */
+export interface RetryableDeliveryRow extends NotificationEventRow {
+  chat_id: string;
 }
 
 export interface NotificationEventRow {
@@ -119,18 +150,27 @@ export class Repository {
     contentHash: string;
     lastUpdatedAt: string;
   }): Promise<void> {
+    // `revision` bumps ONLY when the stored content actually changes, so it is
+    // a durable per-meal transition version: event keys generated against the
+    // previous revision stay unique across repeated legitimate changes, and a
+    // crash-regenerated event deterministically reproduces the same key.
     await this.db
       .prepare(
         `INSERT INTO meal_snapshots
-           (week_key, date, meal_id, meal_state, meal_state_title, has_published_menu, normalized_snapshot, content_hash, last_updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (week_key, date, meal_id, meal_state, meal_state_title, has_published_menu, normalized_snapshot, content_hash, last_updated_at, revision)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
          ON CONFLICT(week_key, date, meal_id) DO UPDATE SET
            meal_state = excluded.meal_state,
            meal_state_title = excluded.meal_state_title,
            has_published_menu = excluded.has_published_menu,
            normalized_snapshot = excluded.normalized_snapshot,
            content_hash = excluded.content_hash,
-           last_updated_at = excluded.last_updated_at`,
+           last_updated_at = excluded.last_updated_at,
+           revision = CASE
+             WHEN meal_snapshots.content_hash != excluded.content_hash
+             THEN meal_snapshots.revision + 1
+             ELSE meal_snapshots.revision
+           END`,
       )
       .bind(
         snap.weekKey,
@@ -178,8 +218,8 @@ export class Repository {
         this.db
           .prepare(
             `INSERT OR REPLACE INTO food_offerings
-              (date, meal_id, food_id, self_id, food_name, self_name, food_type, price, show_price, yarane, food_state, has_daily_sale, last_updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              (date, meal_id, food_id, self_id, food_name, self_name, food_type, price, show_price, yarane, food_state, has_daily_sale, compounds, picture_url, max_reserve_count, last_updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .bind(
             o.date,
@@ -194,6 +234,9 @@ export class Repository {
             o.yarane,
             o.foodState,
             o.hasDailySale ? 1 : 0,
+            o.compounds ?? "",
+            JSON.stringify(o.pictureUrl ?? []),
+            o.maxReserveCount ?? 0,
             lastUpdatedAt,
           ),
       );
@@ -207,7 +250,7 @@ export class Repository {
         `SELECT date, meal_id AS mealId, food_id AS foodId, self_id AS selfId,
                 food_name AS foodName, self_name AS selfName, food_type AS foodType,
                 price, show_price AS showPrice, yarane, food_state AS foodState,
-                has_daily_sale AS hasDailySale, last_updated_at
+                has_daily_sale AS hasDailySale, compounds, picture_url, max_reserve_count
            FROM food_offerings WHERE date = ? AND meal_id = ? ORDER BY food_id, self_id`,
       )
       .bind(date, mealId)
@@ -225,6 +268,9 @@ export class Repository {
       yarane: r.yarane,
       foodState: r.foodState,
       hasDailySale: Boolean(r.hasDailySale),
+      compounds: r.compounds ?? "",
+      pictureUrl: safeParsePictureUrl(r.picture_url),
+      maxReserveCount: r.max_reserve_count ?? 0,
     }));
   }
 
@@ -264,32 +310,130 @@ export class Repository {
     status: "delivered" | "failed",
   ): Promise<void> {
     await this.db
-      .prepare(`UPDATE notification_events SET delivery_status = ?, delivered_at = ? WHERE event_key = ?`)
-      .bind(status, deliveredAt, eventKey)
+      .prepare(
+        `UPDATE notification_events
+            SET delivery_status = ?,
+                delivered_at = CASE WHEN ? = 'delivered' THEN ? ELSE delivered_at END
+          WHERE event_key = ?`,
+      )
+      .bind(status, status, deliveredAt, eventKey)
       .run();
   }
 
-  /**
-   * Events eligible for a delivery retry: previously FAILED events (always),
-   * plus PENDING events older than `minAgeMinutes` — those indicate a run that
-   * crashed between insert and delivery. Fresh pending events are excluded so
-   * an in-flight run can never be double-sent.
-   */
-  async getRetryableNotificationEvents(
+  // ---- Per-recipient delivery tracking -------------------------------------
+
+  /** Create pending delivery rows for an event, one per admin chat. */
+  async insertDeliveryRows(eventKey: string, chatIds: string[], nowIso: string): Promise<void> {
+    if (chatIds.length === 0) return;
+    const statements = chatIds.map((chatId) =>
+      this.db
+        .prepare(
+          `INSERT INTO notification_deliveries (event_key, chat_id, status, updated_at)
+           VALUES (?, ?, 'pending', ?)
+           ON CONFLICT(event_key, chat_id) DO NOTHING`,
+        )
+        .bind(eventKey, chatId, nowIso),
+    );
+    await this.db.batch(statements);
+  }
+
+  /** Record the outcome of one send attempt for one (event, chat) pair. */
+  async markDeliveryRow(
+    eventKey: string,
+    chatId: string,
+    status: "delivered" | "failed",
     nowIso: string,
-    minAgeMinutes: number,
-  ): Promise<NotificationEventRow[]> {
-    const cutoff = new Date(new Date(nowIso).getTime() - minAgeMinutes * 60_000).toISOString();
+    messageId: number | null,
+  ): Promise<void> {
+    // Delivered rows are immutable: a later marking never downgrades them
+    // (attempts/updated_at/message_id stay untouched in that case too).
+    await this.db
+      .prepare(
+        `INSERT INTO notification_deliveries (event_key, chat_id, status, message_id, attempts, updated_at)
+         VALUES (?, ?, ?, ?, 1, ?)
+         ON CONFLICT(event_key, chat_id) DO UPDATE SET
+           status = CASE
+             WHEN notification_deliveries.status = 'delivered' THEN 'delivered'
+             ELSE excluded.status
+           END,
+           message_id = CASE
+             WHEN notification_deliveries.status = 'delivered' THEN notification_deliveries.message_id
+             ELSE excluded.message_id
+           END,
+           attempts = CASE
+             WHEN notification_deliveries.status = 'delivered' THEN notification_deliveries.attempts
+             ELSE notification_deliveries.attempts + 1
+           END,
+           updated_at = CASE
+             WHEN notification_deliveries.status = 'delivered' THEN notification_deliveries.updated_at
+             ELSE excluded.updated_at
+           END`,
+      )
+      .bind(eventKey, chatId, status, messageId, nowIso)
+      .run();
+  }
+
+  async getDeliveryRows(eventKeys: string[]): Promise<NotificationDeliveryRow[]> {
+    if (eventKeys.length === 0) return [];
+    const placeholders = eventKeys.map(() => "?").join(", ");
+    const res = await this.db
+      .prepare(`SELECT * FROM notification_deliveries WHERE event_key IN (${placeholders}) ORDER BY id`)
+      .bind(...eventKeys)
+      .all<NotificationDeliveryRow>();
+    return res.results;
+  }
+
+  /**
+   * Delivery rows that still need an attempt: previously FAILED rows always,
+   * plus PENDING rows older than `staleBeforeIso` (a run that crashed between
+   * row creation and send). Fresh pending rows belong to an in-flight run and
+   * are never double-sent. Rows for chats no longer configured as admins are
+   * excluded.
+   */
+  async getRetryableDeliveryRows(
+    staleBeforeIso: string,
+    adminChatIds: string[],
+  ): Promise<RetryableDeliveryRow[]> {
+    if (adminChatIds.length === 0) return [];
+    const placeholders = adminChatIds.map(() => "?").join(", ");
     const res = await this.db
       .prepare(
-        `SELECT * FROM notification_events
-          WHERE delivery_status = 'failed'
-             OR (delivery_status = 'pending' AND created_at <= ?)
-          ORDER BY id`,
+        `SELECT e.*, d.chat_id, d.status, d.attempts
+           FROM notification_deliveries d
+           JOIN notification_events e ON e.event_key = d.event_key
+          WHERE (d.status = 'failed' OR (d.status = 'pending' AND d.updated_at <= ?))
+            AND d.chat_id IN (${placeholders})
+          ORDER BY d.id`,
       )
-      .bind(cutoff)
-      .all<NotificationEventRow>();
+      .bind(staleBeforeIso, ...adminChatIds)
+      .all<RetryableDeliveryRow>();
     return res.results;
+  }
+
+  // ---- Run lock ------------------------------------------------------------
+
+  /**
+   * Atomically acquire the persisted run lock with a single UPSERT.
+   *
+   * Exactly one caller can win: the statement only updates the row when the
+   * existing value is empty (released) or older than `staleBeforeIso`
+   * (expired), and `meta.changes` reports whether this caller won. ISO-8601
+   * UTC strings compare correctly lexicographically.
+   */
+  async tryAcquireRunLock(nowIso: string, staleBeforeIso: string): Promise<boolean> {
+    const res = await this.db
+      .prepare(
+        `INSERT INTO monitor_flags (key, value, updated_at)
+         VALUES ('active_run_started_at', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET
+           value = excluded.value,
+           updated_at = excluded.updated_at
+         WHERE monitor_flags.value = ''
+            OR monitor_flags.value < ?`,
+      )
+      .bind(nowIso, nowIso, staleBeforeIso)
+      .run();
+    return (res.meta?.changes ?? 0) > 0;
   }
 
   // ---- Monitor runs --------------------------------------------------------

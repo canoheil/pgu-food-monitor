@@ -21,8 +21,8 @@ import type { NotificationEventRow } from "../db/repository";
 import { diffMeal } from "./diff-engine";
 import { generateEvents } from "./event-generator";
 import { deduplicateEvents } from "./deduplicator";
-import type { NotificationEventRecord } from "./types";
-import type { TelegramNotifier } from "../telegram/notifications";
+import type { MealDiff, NotificationEventRecord } from "./types";
+import type { ChatDeliveryOutcome, TelegramNotifier } from "../telegram/notifications";
 
 export interface MonitorResult {
   status: string;
@@ -40,7 +40,11 @@ export interface RunMonitorParams {
   telegram: TelegramNotifier;
   config: AppConfig;
   now?: Date;
-  /** Manual invocation (e.g. /check) bypasses the schedule-enabled gate. */
+  /**
+   * Manual invocation (e.g. /check) bypasses the schedule-enabled and pause
+   * gates — but NEVER the run lock: concurrency protection applies to every
+   * caller.
+   */
   force?: boolean;
 }
 
@@ -49,6 +53,19 @@ interface WeekSummary {
   startDate: string;
   endDate: string;
   status: string;
+}
+
+interface PlannedMeal {
+  curr: NormalizedMeal;
+  prev: NormalizedMeal | null;
+  /** Persisted revision of the previous snapshot (0 at baseline). */
+  prevRevision: number;
+  diff: MealDiff;
+}
+
+interface DeliveryTarget {
+  event: NotificationEventRecord;
+  chatId: string;
 }
 
 const RUN_LOCK_KEY = "active_run_started_at";
@@ -101,6 +118,83 @@ async function storeSnapshot(
     lastUpdatedAt: nowIso,
   });
   await repo.replaceFoodOfferingsForMeal(meal.date, meal.mealId, meal.offerings, nowIso);
+}
+
+/**
+ * Attempt delivery of specific (event, recipient) pairs and persist the
+ * per-recipient outcomes. Never throws: a failing recipient yields failed rows
+ * for THAT recipient only; other recipients' delivered rows are untouched.
+ *
+ * Returns how many events reached "delivered to every configured recipient"
+ * as a result of this call.
+ */
+async function attemptDeliveries(
+  repo: Repository,
+  telegram: TelegramNotifier,
+  targets: DeliveryTarget[],
+  nowIso: string,
+  adminChatIds: string[],
+): Promise<number> {
+  if (targets.length === 0) return 0;
+
+  const byChat = new Map<string, NotificationEventRecord[]>();
+  for (const t of targets) {
+    const list = byChat.get(t.chatId) ?? [];
+    list.push(t.event);
+    byChat.set(t.chatId, list);
+  }
+
+  for (const [chatId, events] of byChat) {
+    let outcomes: ChatDeliveryOutcome[];
+    try {
+      outcomes = await telegram.sendEvents(events, [chatId]);
+    } catch {
+      outcomes = [];
+    }
+    const outcome = outcomes.find((o) => o.chatId === chatId);
+    const resultByKey = new Map(outcome?.results.map((r) => [r.eventKey, r]) ?? []);
+    for (const ev of events) {
+      const r = resultByKey.get(ev.event_key);
+      await repo.markDeliveryRow(
+        ev.event_key,
+        chatId,
+        r?.ok ? "delivered" : "failed",
+        nowIso,
+        r?.messageId ?? null,
+      );
+    }
+  }
+
+  // Recompute the event-level aggregate over the CURRENT admin set so that
+  // deduplication and reporting stay consistent with per-recipient rows.
+  const touchedKeys = [...new Set(targets.map((t) => t.event.event_key))];
+  const rows = await repo.getDeliveryRows(touchedKeys);
+  const rowsByKey = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const list = rowsByKey.get(row.event_key) ?? [];
+    list.push(row);
+    rowsByKey.set(row.event_key, list);
+  }
+
+  let newlyDelivered = 0;
+  for (const key of touchedKeys) {
+    const relevant = (rowsByKey.get(key) ?? []).filter((r) => adminChatIds.includes(r.chat_id));
+    if (relevant.length === 0) continue;
+    const allDelivered = relevant.every((r) => r.status === "delivered");
+    const anyFailed = relevant.some((r) => r.status === "failed");
+    const nextStatus: "delivered" | "failed" | "pending" = allDelivered
+      ? "delivered"
+      : anyFailed
+        ? "failed"
+        : "pending";
+    if (nextStatus === "pending") continue; // nothing conclusive yet
+    const eventRow = await repo.getNotificationEvent(key);
+    if (eventRow && eventRow.delivery_status !== nextStatus) {
+      await repo.markNotificationDelivered(key, nowIso, nextStatus);
+      if (nextStatus === "delivered") newlyDelivered += 1;
+    }
+  }
+  return newlyDelivered;
 }
 
 async function notifyAuthIssue(
@@ -175,14 +269,25 @@ async function handleClientError(
  *  - Authentication failure is NEVER treated as an empty menu and NEVER
  *    overwrites the last valid snapshot.
  *  - The first successful poll establishes a baseline without notifications.
- *  - Overlapping runs are prevented via a persisted lock.
- *  - Duplicate Telegram messages are prevented via deterministic event keys.
+ *  - Overlapping runs are prevented by an ATOMIC lock acquisition; manual
+ *    /check respects it too (force only bypasses schedule/pause gates).
+ *  - Duplicate Telegram messages are prevented per RECIPIENT: delivery rows
+ *    track (event, chat) state, and retries target only recipients whose
+ *    delivery failed (or was interrupted).
+ *  - Event keys embed the persisted snapshot revision, so repeated genuine
+ *    transitions each notify once while retries of the same transition stay
+ *    idempotent.
+ *  - Events are persisted BEFORE snapshots advance, so a crash between the
+ *    two never loses a notification (the next run regenerates identical keys
+ *    and deduplication drops them).
  */
 export async function runMonitor(params: RunMonitorParams): Promise<MonitorResult> {
   const now = params.now ?? new Date();
   const nowIso = iso(now);
   const config = params.config;
   const repo = new Repository(params.db);
+  const adminChatIds = config.telegram.adminChatIds;
+  const staleBeforeIso = iso(new Date(now.getTime() - config.lockMinutes * 60_000));
 
   const skipped = (status: string, errorCode?: string): MonitorResult => ({
     status,
@@ -194,15 +299,11 @@ export async function runMonitor(params: RunMonitorParams): Promise<MonitorResul
     errorCode,
   });
 
-  // 1. Prevent overlapping runs (persisted lock, valid across instances).
-  const lockHolder = await repo.getFlag(RUN_LOCK_KEY);
-  if (lockHolder && !params.force) {
-    const t = new Date(lockHolder).getTime();
-    if (!Number.isNaN(t) && now.getTime() - t < config.lockMinutes * 60_000) {
-      return skipped("overlapping", "OVERLAP");
-    }
+  // 1. Atomic lock acquisition — exactly one run can win, force included.
+  const acquired = await repo.tryAcquireRunLock(nowIso, staleBeforeIso);
+  if (!acquired) {
+    return skipped("overlapping", "OVERLAP");
   }
-  await repo.setFlag(RUN_LOCK_KEY, nowIso, nowIso);
 
   // 2. Schedule-enabled gate (manual checks bypass via force).
   if (!config.monitorEnabled && !params.force) {
@@ -227,32 +328,30 @@ export async function runMonitor(params: RunMonitorParams): Promise<MonitorResul
   let eventsDelivered = 0;
 
   try {
-    // Retry deliveries that previously FAILED, plus PENDING events left behind
-    // by a run that crashed mid-delivery (older than the lock window). This
-    // runs before the upstream fetch because delivery is independent of PGU —
-    // it must never block or mask an authentication problem, and any error
-    // here must never abort the monitoring cycle itself.
+    // 4. Per-recipient retry pass: rows that FAILED for some recipient, plus
+    // PENDING rows left by a run that crashed mid-delivery (older than the
+    // lock window). Runs before the upstream fetch because delivery is
+    // independent of PGU; any error here never aborts the cycle.
     try {
-      const retryable = await repo.getRetryableNotificationEvents(nowIso, config.lockMinutes);
-      if (retryable.length > 0) {
-        const records = retryable.map(toEventRecord);
-        try {
-          const ids = await params.telegram.sendEvents(records);
-          const delivered = ids.length > 0;
-          for (const ev of records) {
-            await repo.markNotificationDelivered(ev.event_key, nowIso, delivered ? "delivered" : "failed");
-          }
-          if (delivered) eventsDelivered += records.length;
-        } catch {
-          for (const ev of records) {
-            await repo.markNotificationDelivered(ev.event_key, nowIso, "failed");
-          }
-        }
+      const retryRows = await repo.getRetryableDeliveryRows(staleBeforeIso, adminChatIds);
+      if (retryRows.length > 0) {
+        const targets: DeliveryTarget[] = retryRows.map((row) => ({
+          event: toEventRecord(row),
+          chatId: row.chat_id,
+        }));
+        eventsDelivered += await attemptDeliveries(
+          repo,
+          params.telegram,
+          targets,
+          nowIso,
+          adminChatIds,
+        );
       }
     } catch {
       // Retry bookkeeping must never abort a monitoring cycle.
     }
 
+    // 5. Fetch upstream.
     let days: Awaited<ReturnType<PguClient["fetchReservation"]>>;
     try {
       days = await params.client.fetchReservation();
@@ -276,67 +375,75 @@ export async function runMonitor(params: RunMonitorParams): Promise<MonitorResul
       publicationStatus: week.status,
     });
 
-    const allEvents: NotificationEventRecord[] = [];
-
+    // 6. Read-only diff phase: compute every diff BEFORE any write so a crash
+    //    can never advance a snapshot without its events being persisted first.
+    const planned: PlannedMeal[] = [];
     for (const curr of meals) {
       const prevRow = await repo.getMealSnapshot(week.weekKey, curr.date, curr.mealId);
       const prev: NormalizedMeal | null = prevRow
         ? deserializeNormalizedMeal(prevRow.normalized_snapshot)
         : null;
+      planned.push({
+        curr,
+        prev,
+        prevRevision: prevRow?.revision ?? 0,
+        diff: diffMeal(prev, curr),
+      });
+    }
 
-      const diff = diffMeal(prev, curr);
-
-      // Always persist the latest VALID snapshot (never on the error path).
-      await storeSnapshot(repo, week.weekKey, curr, nowIso);
-
-      if (diff.isBaseline) {
-        // First sighting of this meal: establish baseline, no notifications.
-        continue;
-      }
-
+    const allEvents: NotificationEventRecord[] = [];
+    for (const p of planned) {
+      if (p.diff.isBaseline) continue; // first sighting: baseline, no events
       const hasChange =
-        diff.menuPublished ||
-        diff.reservationOpened ||
-        diff.stateChanged ||
-        diff.addedOfferings.length > 0 ||
-        diff.removedOfferings.length > 0 ||
-        diff.changedOfferings.length > 0;
-
+        p.diff.menuPublished ||
+        p.diff.reservationOpened ||
+        p.diff.stateChanged ||
+        p.diff.mealConfigChanged ||
+        p.diff.addedOfferings.length > 0 ||
+        p.diff.removedOfferings.length > 0 ||
+        p.diff.changedOfferings.length > 0;
       if (hasChange) {
-        allEvents.push(...generateEvents(diff, nowIso));
+        allEvents.push(...generateEvents(p.diff, nowIso, p.prevRevision));
       }
     }
 
-    // Deduplicate, persist, and deliver.
+    // 7. Deduplicate and persist events + per-recipient delivery rows BEFORE
+    //    snapshots advance (crash between 7 and 8 => next run regenerates the
+    //    same keys and dedup drops them — no loss, no duplicates).
     const newEvents = await deduplicateEvents(repo, allEvents);
     eventsGenerated = newEvents.length;
+    changesDetected = newEvents.length;
 
+    for (const ev of newEvents) {
+      await repo.insertNotificationEvent({
+        eventKey: ev.event_key,
+        eventType: ev.event_type,
+        date: ev.date,
+        mealId: ev.meal_id,
+        payload: ev.payload,
+        createdAt: ev.created_at,
+        deliveryStatus: "pending",
+      });
+      await repo.insertDeliveryRows(ev.event_key, adminChatIds, nowIso);
+    }
+
+    // 8. Advance snapshots (revision bumps here, after events are durable).
+    for (const p of planned) {
+      await storeSnapshot(repo, week.weekKey, p.curr, nowIso);
+    }
+
+    // 9. Deliver new events to every configured recipient.
     if (newEvents.length > 0) {
-      for (const ev of newEvents) {
-        await repo.insertNotificationEvent({
-          eventKey: ev.event_key,
-          eventType: ev.event_type,
-          date: ev.date,
-          mealId: ev.meal_id,
-          payload: ev.payload,
-          createdAt: ev.created_at,
-          deliveryStatus: "pending",
-        });
-      }
-
-      try {
-        const deliveredIds = await params.telegram.sendEvents(newEvents);
-        const delivered = deliveredIds.length > 0;
-        for (const ev of newEvents) {
-          await repo.markNotificationDelivered(ev.event_key, nowIso, delivered ? "delivered" : "failed");
-        }
-        eventsDelivered = delivered ? newEvents.length : 0;
-        changesDetected = newEvents.length;
-      } catch {
-        for (const ev of newEvents) {
-          await repo.markNotificationDelivered(ev.event_key, nowIso, "failed");
-        }
-      }
+      const targets: DeliveryTarget[] = newEvents.flatMap((event) =>
+        adminChatIds.map((chatId) => ({ event, chatId })),
+      );
+      eventsDelivered += await attemptDeliveries(
+        repo,
+        params.telegram,
+        targets,
+        nowIso,
+        adminChatIds,
+      );
     }
   } finally {
     await repo.completeMonitorRun(runId, {
