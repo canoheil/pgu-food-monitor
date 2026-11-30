@@ -1,0 +1,751 @@
+[
+  {
+    "GroupId": 1,
+    "DayId": 1,
+    "DayDate": "1405/09/08",
+    "MiladiDayDate": "2026-11-29",
+    "DayTitle": "شنبه",
+    "DayState": 0,
+    "DayStateTitle": "فعال",
+    "ActiveDay": true,
+    "Meals": [
+      {
+        "Id": 101,
+        "Date": "1405/09/08",
+        "MiladiDayDate": "2026-11-29",
+        "DayName": "شنبه",
+        "MealId": 1,
+        "MealName": "صبحانه",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900001,
+            "DeviceId": "synthetic-device-0-1",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      },
+      {
+        "Id": 102,
+        "Date": "1405/09/08",
+        "MiladiDayDate": "2026-11-29",
+        "DayName": "شنبه",
+        "MealId": 2,
+        "MealName": "ناهار",
+        "MealState": 0,
+        "CanChangeSelf": true,
+        "MealStateTitle": "فعال",
+        "FoodCountLimit": [
+          {
+            "FoodType": 2,
+            "PriceType": 1,
+            "MaxCount": 0,
+            "TotalCount": 100
+          }
+        ],
+        "FoodTypeMenu": [
+          {
+            "ID": 2,
+            "Name": "ناهار",
+            "_Total": 5
+          }
+        ],
+        "FoodMenu": [
+          {
+            "FoodId": 501,
+            "FoodName": "چلو کباب کوبیده",
+            "PictureUrl": [],
+            "FoodType": 1,
+            "Compounds": "",
+            "FoodState": 0,
+            "SelfMenu": [
+              {
+                "SelfId": 1,
+                "SelfName": "سلف مرکزی",
+                "Price": 450000,
+                "Yarane": 150000,
+                "ShowPrice": 300000,
+                "MaxReserveCount": 1,
+                "HasDailySale": false
+              },
+              {
+                "SelfId": 2,
+                "SelfName": "سلف خوابگاه",
+                "Price": 380000,
+                "Yarane": 150000,
+                "ShowPrice": 230000,
+                "MaxReserveCount": 1,
+                "HasDailySale": false
+              }
+            ]
+          },
+          {
+            "FoodId": 502,
+            "FoodName": "هات داگ ساده",
+            "PictureUrl": [],
+            "FoodType": 1,
+            "Compounds": "",
+            "FoodState": 0,
+            "SelfMenu": [
+              {
+                "SelfId": 1,
+                "SelfName": "سلف مرکزی",
+                "Price": 280000,
+                "Yarane": 150000,
+                "ShowPrice": 130000,
+                "MaxReserveCount": 1,
+                "HasDailySale": false
+              },
+              {
+                "SelfId": 2,
+                "SelfName": "سلف خوابگاه",
+                "Price": 210000,
+                "Yarane": 150000,
+                "ShowPrice": 60000,
+                "MaxReserveCount": 1,
+                "HasDailySale": false
+              }
+            ]
+          },
+          {
+            "FoodId": 503,
+            "FoodName": "برگر ساده",
+            "PictureUrl": [],
+            "FoodType": 1,
+            "Compounds": "",
+            "FoodState": 0,
+            "SelfMenu": [
+              {
+                "SelfId": 1,
+                "SelfName": "سلف مرکزی",
+                "Price": 300000,
+                "Yarane": 150000,
+                "ShowPrice": 150000,
+                "MaxReserveCount": 1,
+                "HasDailySale": false
+              },
+              {
+                "SelfId": 2,
+                "SelfName": "سلف خوابگاه",
+                "Price": 230000,
+                "Yarane": 150000,
+                "ShowPrice": 80000,
+                "MaxReserveCount": 1,
+                "HasDailySale": false
+              }
+            ]
+          },
+          {
+            "FoodId": 504,
+            "FoodName": "فلافل",
+            "PictureUrl": [],
+            "FoodType": 2,
+            "Compounds": "",
+            "FoodState": 0,
+            "SelfMenu": [
+              {
+                "SelfId": 1,
+                "SelfName": "سلف مرکزی",
+                "Price": 220000,
+                "Yarane": 150000,
+                "ShowPrice": 70000,
+                "MaxReserveCount": 1,
+                "HasDailySale": true
+              },
+              {
+                "SelfId": 2,
+                "SelfName": "سلف خوابگاه",
+                "Price": 150000,
+                "Yarane": 150000,
+                "ShowPrice": 0,
+                "MaxReserveCount": 1,
+                "HasDailySale": false
+              }
+            ]
+          },
+          {
+            "FoodId": 505,
+            "FoodName": "چیز برگر",
+            "PictureUrl": [],
+            "FoodType": 1,
+            "Compounds": "",
+            "FoodState": 0,
+            "SelfMenu": [
+              {
+                "SelfId": 1,
+                "SelfName": "سلف مرکزی",
+                "Price": 350000,
+                "Yarane": 150000,
+                "ShowPrice": 200000,
+                "MaxReserveCount": 1,
+                "HasDailySale": false
+              },
+              {
+                "SelfId": 2,
+                "SelfName": "سلف خوابگاه",
+                "Price": 280000,
+                "Yarane": 150000,
+                "ShowPrice": 130000,
+                "MaxReserveCount": 1,
+                "HasDailySale": false
+              }
+            ]
+          }
+        ],
+        "LastReserved": [
+          {
+            "ReserveId": 900002,
+            "DeviceId": "synthetic-device-0-2",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      },
+      {
+        "Id": 103,
+        "Date": "1405/09/08",
+        "MiladiDayDate": "2026-11-29",
+        "DayName": "شنبه",
+        "MealId": 3,
+        "MealName": "شام",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900003,
+            "DeviceId": "synthetic-device-0-3",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "GroupId": 1,
+    "DayId": 2,
+    "DayDate": "1405/09/09",
+    "MiladiDayDate": "2026-11-30",
+    "DayTitle": "یکشنبه",
+    "DayState": 0,
+    "DayStateTitle": "فعال",
+    "ActiveDay": false,
+    "Meals": [
+      {
+        "Id": 201,
+        "Date": "1405/09/09",
+        "MiladiDayDate": "2026-11-30",
+        "DayName": "یکشنبه",
+        "MealId": 1,
+        "MealName": "صبحانه",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900011,
+            "DeviceId": "synthetic-device-1-1",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      },
+      {
+        "Id": 202,
+        "Date": "1405/09/09",
+        "MiladiDayDate": "2026-11-30",
+        "DayName": "یکشنبه",
+        "MealId": 2,
+        "MealName": "ناهار",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900012,
+            "DeviceId": "synthetic-device-1-2",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      },
+      {
+        "Id": 203,
+        "Date": "1405/09/09",
+        "MiladiDayDate": "2026-11-30",
+        "DayName": "یکشنبه",
+        "MealId": 3,
+        "MealName": "شام",
+        "MealState": 4,
+        "CanChangeSelf": false,
+        "MealStateTitle": "خارج از محدوده برنامه زمانبندی رزرو",
+        "FoodCountLimit": [
+          {
+            "FoodType": 3,
+            "PriceType": 1,
+            "MaxCount": 0,
+            "TotalCount": 100
+          }
+        ],
+        "FoodTypeMenu": [
+          {
+            "ID": 3,
+            "Name": "شام",
+            "_Total": 2
+          }
+        ],
+        "FoodMenu": [
+          {
+            "FoodId": 601,
+            "FoodName": "خورشت قیمه",
+            "PictureUrl": [],
+            "FoodType": 1,
+            "Compounds": "",
+            "FoodState": 0,
+            "SelfMenu": [
+              {
+                "SelfId": 1,
+                "SelfName": "سلف مرکزی",
+                "Price": 380000,
+                "Yarane": 150000,
+                "ShowPrice": 230000,
+                "MaxReserveCount": 1,
+                "HasDailySale": false
+              },
+              {
+                "SelfId": 2,
+                "SelfName": "سلف خوابگاه",
+                "Price": 310000,
+                "Yarane": 150000,
+                "ShowPrice": 160000,
+                "MaxReserveCount": 1,
+                "HasDailySale": false
+              }
+            ]
+          },
+          {
+            "FoodId": 602,
+            "FoodName": "ماکارونی",
+            "PictureUrl": [],
+            "FoodType": 1,
+            "Compounds": "",
+            "FoodState": 0,
+            "SelfMenu": [
+              {
+                "SelfId": 1,
+                "SelfName": "سلف مرکزی",
+                "Price": 330000,
+                "Yarane": 150000,
+                "ShowPrice": 180000,
+                "MaxReserveCount": 1,
+                "HasDailySale": false
+              },
+              {
+                "SelfId": 2,
+                "SelfName": "سلف خوابگاه",
+                "Price": 260000,
+                "Yarane": 150000,
+                "ShowPrice": 110000,
+                "MaxReserveCount": 1,
+                "HasDailySale": false
+              }
+            ]
+          }
+        ],
+        "LastReserved": [
+          {
+            "ReserveId": 900013,
+            "DeviceId": "synthetic-device-1-3",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "GroupId": 1,
+    "DayId": 3,
+    "DayDate": "1405/09/10",
+    "MiladiDayDate": "2026-12-01",
+    "DayTitle": "دوشنبه",
+    "DayState": 0,
+    "DayStateTitle": "فعال",
+    "ActiveDay": false,
+    "Meals": [
+      {
+        "Id": 301,
+        "Date": "1405/09/10",
+        "MiladiDayDate": "2026-12-01",
+        "DayName": "دوشنبه",
+        "MealId": 1,
+        "MealName": "صبحانه",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900021,
+            "DeviceId": "synthetic-device-2-1",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      },
+      {
+        "Id": 302,
+        "Date": "1405/09/10",
+        "MiladiDayDate": "2026-12-01",
+        "DayName": "دوشنبه",
+        "MealId": 2,
+        "MealName": "ناهار",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900022,
+            "DeviceId": "synthetic-device-2-2",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      },
+      {
+        "Id": 303,
+        "Date": "1405/09/10",
+        "MiladiDayDate": "2026-12-01",
+        "DayName": "دوشنبه",
+        "MealId": 3,
+        "MealName": "شام",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900023,
+            "DeviceId": "synthetic-device-2-3",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "GroupId": 1,
+    "DayId": 4,
+    "DayDate": "1405/09/11",
+    "MiladiDayDate": "2026-12-02",
+    "DayTitle": "سه‌شنبه",
+    "DayState": 0,
+    "DayStateTitle": "فعال",
+    "ActiveDay": false,
+    "Meals": [
+      {
+        "Id": 401,
+        "Date": "1405/09/11",
+        "MiladiDayDate": "2026-12-02",
+        "DayName": "سه‌شنبه",
+        "MealId": 1,
+        "MealName": "صبحانه",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900031,
+            "DeviceId": "synthetic-device-3-1",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      },
+      {
+        "Id": 402,
+        "Date": "1405/09/11",
+        "MiladiDayDate": "2026-12-02",
+        "DayName": "سه‌شنبه",
+        "MealId": 2,
+        "MealName": "ناهار",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900032,
+            "DeviceId": "synthetic-device-3-2",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      },
+      {
+        "Id": 403,
+        "Date": "1405/09/11",
+        "MiladiDayDate": "2026-12-02",
+        "DayName": "سه‌شنبه",
+        "MealId": 3,
+        "MealName": "شام",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900033,
+            "DeviceId": "synthetic-device-3-3",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "GroupId": 1,
+    "DayId": 5,
+    "DayDate": "1405/09/12",
+    "MiladiDayDate": "2026-12-03",
+    "DayTitle": "چهارشنبه",
+    "DayState": 0,
+    "DayStateTitle": "فعال",
+    "ActiveDay": false,
+    "Meals": [
+      {
+        "Id": 501,
+        "Date": "1405/09/12",
+        "MiladiDayDate": "2026-12-03",
+        "DayName": "چهارشنبه",
+        "MealId": 1,
+        "MealName": "صبحانه",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900041,
+            "DeviceId": "synthetic-device-4-1",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      },
+      {
+        "Id": 502,
+        "Date": "1405/09/12",
+        "MiladiDayDate": "2026-12-03",
+        "DayName": "چهارشنبه",
+        "MealId": 2,
+        "MealName": "ناهار",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900042,
+            "DeviceId": "synthetic-device-4-2",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      },
+      {
+        "Id": 503,
+        "Date": "1405/09/12",
+        "MiladiDayDate": "2026-12-03",
+        "DayName": "چهارشنبه",
+        "MealId": 3,
+        "MealName": "شام",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900043,
+            "DeviceId": "synthetic-device-4-3",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "GroupId": 1,
+    "DayId": 6,
+    "DayDate": "1405/09/13",
+    "MiladiDayDate": "2026-12-04",
+    "DayTitle": "پنجشنبه",
+    "DayState": 0,
+    "DayStateTitle": "فعال",
+    "ActiveDay": false,
+    "Meals": [
+      {
+        "Id": 601,
+        "Date": "1405/09/13",
+        "MiladiDayDate": "2026-12-04",
+        "DayName": "پنجشنبه",
+        "MealId": 1,
+        "MealName": "صبحانه",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900051,
+            "DeviceId": "synthetic-device-5-1",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      },
+      {
+        "Id": 602,
+        "Date": "1405/09/13",
+        "MiladiDayDate": "2026-12-04",
+        "DayName": "پنجشنبه",
+        "MealId": 2,
+        "MealName": "ناهار",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900052,
+            "DeviceId": "synthetic-device-5-2",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      },
+      {
+        "Id": 603,
+        "Date": "1405/09/13",
+        "MiladiDayDate": "2026-12-04",
+        "DayName": "پنجشنبه",
+        "MealId": 3,
+        "MealName": "شام",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900053,
+            "DeviceId": "synthetic-device-5-3",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "GroupId": 1,
+    "DayId": 7,
+    "DayDate": "1405/09/14",
+    "MiladiDayDate": "2026-12-05",
+    "DayTitle": "جمعه",
+    "DayState": 0,
+    "DayStateTitle": "فعال",
+    "ActiveDay": false,
+    "Meals": [
+      {
+        "Id": 701,
+        "Date": "1405/09/14",
+        "MiladiDayDate": "2026-12-05",
+        "DayName": "جمعه",
+        "MealId": 1,
+        "MealName": "صبحانه",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900061,
+            "DeviceId": "synthetic-device-6-1",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      },
+      {
+        "Id": 702,
+        "Date": "1405/09/14",
+        "MiladiDayDate": "2026-12-05",
+        "DayName": "جمعه",
+        "MealId": 2,
+        "MealName": "ناهار",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900062,
+            "DeviceId": "synthetic-device-6-2",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      },
+      {
+        "Id": 703,
+        "Date": "1405/09/14",
+        "MiladiDayDate": "2026-12-05",
+        "DayName": "جمعه",
+        "MealId": 3,
+        "MealName": "شام",
+        "MealState": 5,
+        "CanChangeSelf": false,
+        "MealStateTitle": "برنامه رزرو تعریف نشده است",
+        "FoodCountLimit": [],
+        "FoodTypeMenu": [],
+        "FoodMenu": [],
+        "LastReserved": [
+          {
+            "ReserveId": 900063,
+            "DeviceId": "synthetic-device-6-3",
+            "StudentNumber": "9999999999"
+          }
+        ]
+      }
+    ]
+  }
+]
