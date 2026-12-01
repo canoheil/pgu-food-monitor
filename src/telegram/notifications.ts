@@ -34,7 +34,9 @@ export class HttpTelegramClient implements TelegramClient {
   constructor(
     private readonly token: string,
     private readonly apiBase: string,
-    private readonly fetchFn: typeof fetch = fetch,
+    // Workers runtime: the global fetch must keep its `this` (global scope);
+    // passing it unbound throws "Illegal invocation" when called later.
+    private readonly fetchFn: typeof fetch = fetch.bind(globalThis),
   ) {}
 
   async sendMessage(
