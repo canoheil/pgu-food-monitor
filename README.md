@@ -9,9 +9,11 @@ Runs entirely on **Cloudflare Workers** with **D1** (SQLite) and **Cron
 Triggers** — no personal computer required.
 
 > ⚠️ **Live monitoring is DISABLED by default** (`MONITOR_ENABLED=false`).
-> The upstream endpoint requires an authenticated session, and the exact
-> query parameters for "the upcoming week" are **not yet verified**. Do not
-> enable live polling until authenticated fetching has been verified — see
+> The upcoming-week query is now **verified** (`lastdate` = current Iranian
+> week's Saturday, `navigation=7`, computed automatically in `Asia/Tehran` —
+> see [docs/api-discovery.md](docs/api-discovery.md)), but the upstream
+> endpoint still requires an authenticated session. Do not enable live
+> polling until authenticated fetching has been verified — see
 > [docs/authentication.md](docs/authentication.md).
 
 ## What it detects
@@ -30,6 +32,11 @@ concepts. Unknown `MealState` values are classified conservatively as
 ## Guarantees
 
 - First successful poll establishes a **baseline with no notifications**.
+- Every poll targets the **computed upcoming week** (`lastdate` =
+  current Saturday in Tehran, `navigation=7`) and the response must match
+  that exact seven-day window — incomplete or foreign windows are rejected
+  as sanitized `WEEK_VALIDATION` data errors, never treated as an
+  unpublished menu.
 - Authentication failures are **never** treated as an empty menu and **never**
   overwrite the last valid snapshot; the admin gets a throttled alert instead.
 - Deterministic event keys + a D1 uniqueness constraint prevent **duplicate

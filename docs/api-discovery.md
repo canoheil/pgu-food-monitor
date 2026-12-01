@@ -7,11 +7,29 @@ open question and must not be assumed by code.
 ## Verified
 
 - **Endpoint:** `GET https://self.pgu.ac.ir/api/v0/Reservation`
-- **Observed (unverified-for-upcoming-week) query parameters:** `lastdate`,
-  `navigation`. Example observed request:
-  `/api/v0/Reservation?lastdate=1405/09/07&navigation=-7`
-  — the direction/meaning of `navigation` is **unknown**, and this example is
-  **not** confirmed to select the upcoming week.
+- **Query parameters (VERIFIED by authenticated Firefox network inspection):**
+  | Request | Query |
+  | --- | --- |
+  | Current week | `navigation=0`, `lastdate` omitted/empty |
+  | Next week | `lastdate=<current week's Saturday>&navigation=7` |
+  | Following week | `lastdate=<selected week's Saturday>&navigation=7` |
+  | Previous week | `lastdate=<current week's Saturday>&navigation=-7` |
+
+  Observed examples (synthetic — **never hardcoded**; the code recomputes
+  them from the current instant in `Asia/Tehran`):
+  `?lastdate=1405/09/07&navigation=7` → response 1405/09/14–20;
+  `?lastdate=1405/09/14&navigation=7` → response 1405/09/21–27;
+  `?lastdate=1405/09/07&navigation=-7` → response 1405/08/30–09/06.
+
+  **Rule:** `TargetWeekStart = SelectedWeekStart + NavigationDays`
+  (`lastdate` = starting Saturday of the selected Iranian week).
+- **Response window validation (implemented):** the monitor always requests
+  the upcoming week (`lastdate` = current Iranian week's Saturday,
+  `navigation=7`) and accepts the response only when it is exactly seven
+  consecutive days starting on that upcoming Saturday. Anything else
+  (wrong first/last date, missing/duplicate/invalid dates, malformed shape)
+  is rejected with a sanitized `WEEK_VALIDATION` reason — snapshots are
+  preserved and no publication events are generated.
 - **Auth:** session `Cookie` + `X-XSRF-Token` header + `Accept: application/json`
   + university `Referer`. No request payload. Unauthenticated requests are
   redirected (302) into the IdentityServer4 flow.
@@ -38,22 +56,28 @@ open question and must not be assumed by code.
 
 ## Open questions (block live monitoring)
 
-1. Which exact `lastdate` / `navigation` (or other) parameters select the
-   **upcoming week**? Do not invent values — the query builder only emits
-   parameters explicitly provided via configuration
-   (`PGU_QUERY_LASTDATE`, `PGU_QUERY_NAVIGATION`).
+1. ~~Which parameters select the upcoming week?~~ **RESOLVED** — verified
+   navigation rule above; implemented in `src/pgu/query-builder.ts` +
+   `src/pgu/week-window.ts` and covered by tests.
 2. Does a Worker egress request carry a session accepted by the university
    (cookie scope, IP/device binding, TLS fingerprint)? Requires a **fresh**
-   session test.
+   session test. *(Authenticated Cloudflare API integration is NOT yet
+   verified — no authenticated Worker request has succeeded.)*
 3. Meaning of `MealState 1`, `FoodState`, `FoodCountLimit.*`,
    `MaxReserveCount`, `HasDailySale`.
 4. Session lifetime and renewal path (see authentication.md).
 
 ## Code map
 
-- Request construction: `src/pgu/query-builder.ts` (explicit config only).
-- Response validation: `src/pgu/parser.ts` (throws on malformed input;
+- Navigation parameters: `src/pgu/query-builder.ts` (`weekNavigation`,
+  `upcomingWeekNavigation`) implementing the verified rule.
+- Date calculation: `src/pgu/week-window.ts` — Tehran civil date via `Intl`
+  (explicit `Asia/Tehran`), Iranian-week Saturday, Jalali conversion via
+  **`jalaali-js`** (pure functions; month/year boundaries are table-driven).
+- Response validation: `src/pgu/week-validator.ts` (window checks with
+  sanitized reason codes) + `src/pgu/parser.ts` (structural sanitization;
   an auth error is never parsed as an empty menu because non-2xx/redirect
   responses never reach the parser).
-- Fixtures: `test/fixtures/{unpublished,published,mixed}-week.json` —
+- Fixtures: `test/fixtures/{unpublished,published,mixed}-week.json` and
+  `upcoming-week.json` (1405/09/14–20, the verified upcoming window) —
   synthetic, derived from the observed shapes above.
