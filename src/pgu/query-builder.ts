@@ -20,9 +20,9 @@ export interface ReservationQueryConfig {
   baseUrl: string;
   path: string;
   referer?: string;
-  /** Observed-but-unverified parameter name. */
+  /** Selected week's starting Saturday (`YYYY/MM/DD`) — verified parameter. */
   lastdate?: string;
-  /** Observed-but-unverified parameter name/value. */
+  /** Signed day offset from the selected week's start — verified parameter. */
   navigation?: string;
   /** Additional explicit parameters. */
   extraParams?: Record<string, string>;

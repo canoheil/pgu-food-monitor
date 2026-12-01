@@ -2,11 +2,13 @@
  * Structural validation of an upcoming-week Reservation response.
  *
  * The response is accepted ONLY when it is exactly the seven-day window the
- * monitor requested. Anything else — incomplete weeks, duplicate or foreign
- * dates, malformed shapes — is rejected with a *sanitized* reason code (never
- * response contents, cookies, or tokens). The runner records the reason as a
- * data error, keeps the last stored snapshot, and generates no notifications:
- * an invalid response must never be mistaken for an unpublished menu.
+ * monitor requested AND every day carries the verified three-meal structure
+ * (MealId 1/2/3, each dated like its parent day — unpublished days included:
+ * their FoodMenu arrays are empty, but the Meals array never is). Anything
+ * else is rejected with a *sanitized* reason code (never response contents,
+ * cookies, or tokens). The runner records the reason as a data error, keeps
+ * the last stored snapshot, and generates no notifications: an invalid
+ * response must never be mistaken for an unpublished menu.
  */
 import { addJalaliDays, formatJalali, jalaliDayDiff, parseJalali } from "./week-window";
 
@@ -19,7 +21,9 @@ export type WeekValidationReason =
   | "first-date-mismatch"
   | "last-date-mismatch"
   | "not-consecutive"
-  | "meal-structure";
+  | "meal-structure"
+  | "meal-ids"
+  | "meal-date-mismatch";
 
 /** Thrown when the response does not match the expected seven-day window. */
 export class WeekValidationError extends Error {
@@ -32,6 +36,8 @@ export class WeekValidationError extends Error {
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
+
+const EXPECTED_MEAL_IDS = [1, 2, 3] as const;
 
 /**
  * Validate the raw JSON payload against the expected window.
@@ -55,10 +61,9 @@ export function validateUpcomingWeek(json: unknown, expectedFirstJalali: string)
     throw new WeekValidationError("length");
   }
 
-  const expectedLast = addJalaliDays(expected, 6);
-  const seen = new Set<string>();
+  // Pass 1 — day shape and the window's date spine.
   const dates: string[] = [];
-
+  const seen = new Set<string>();
   for (const day of json) {
     if (!isPlainObject(day)) {
       throw new WeekValidationError("day-shape");
@@ -78,21 +83,13 @@ export function validateUpcomingWeek(json: unknown, expectedFirstJalali: string)
     }
     seen.add(canonical);
     dates.push(canonical);
-
-    // Each day must carry its meal structure (array of meal objects). An
-    // empty array is allowed — unpublished days may list no meals.
-    const meals = day["Meals"];
-    if (!Array.isArray(meals) || !meals.every(isPlainObject)) {
-      throw new WeekValidationError("meal-structure");
-    }
   }
 
-  const first = dates[0]!;
-  const last = dates[6]!;
-  if (first !== formatJalali(expected)) {
+  const expectedLast = addJalaliDays(expected, 6);
+  if (dates[0] !== formatJalali(expected)) {
     throw new WeekValidationError("first-date-mismatch");
   }
-  if (last !== formatJalali(expectedLast)) {
+  if (dates[6] !== formatJalali(expectedLast)) {
     throw new WeekValidationError("last-date-mismatch");
   }
   for (let i = 1; i < dates.length; i++) {
@@ -100,6 +97,40 @@ export function validateUpcomingWeek(json: unknown, expectedFirstJalali: string)
     const curr = parseJalali(dates[i]!)!;
     if (jalaliDayDiff(prev, curr) !== 1) {
       throw new WeekValidationError("not-consecutive");
+    }
+  }
+
+  // Pass 2 — the verified three-meal structure per day. Every observed day
+  // (published or not) has exactly three meals: 1 = breakfast, 2 = lunch,
+  // 3 = dinner, each stamped with its parent day's date. Empty FoodMenu on
+  // unpublished days is fine; an empty or partial Meals array is not.
+  for (const [i, day] of (json as Record<string, unknown>[]).entries()) {
+    const dayDate = dates[i]!;
+    const meals = day["Meals"];
+    if (!Array.isArray(meals) || meals.length === 0 || meals.length !== 3) {
+      throw new WeekValidationError("meal-structure");
+    }
+
+    const ids = new Set<number>();
+    for (const meal of meals) {
+      if (!isPlainObject(meal)) {
+        throw new WeekValidationError("meal-structure");
+      }
+      const id = meal["MealId"];
+      if (typeof id !== "number" || !Number.isInteger(id) || ids.has(id)) {
+        throw new WeekValidationError("meal-ids");
+      }
+      ids.add(id);
+
+      const mealDate = meal["Date"];
+      if (typeof mealDate !== "string" || mealDate !== dayDate) {
+        throw new WeekValidationError("meal-date-mismatch");
+      }
+    }
+    for (const id of EXPECTED_MEAL_IDS) {
+      if (!ids.has(id)) {
+        throw new WeekValidationError("meal-ids");
+      }
     }
   }
 }
