@@ -8,6 +8,7 @@ import {
 } from "../src/pgu/client";
 import { runMonitor } from "../src/monitor/runner";
 import { WeekValidationError } from "../src/pgu/week-validator";
+import { ReservationParseError } from "../src/pgu/parser";
 import type { AppConfig } from "../src/config";
 import {
   env,
@@ -744,5 +745,46 @@ describe("runMonitor — window validation and week rollover", () => {
     const again = await run({ client: stubClientWith(upcomingWeek) });
     expect(again.result.eventsGenerated).toBe(0);
     expect(again.telegram.attempts).toHaveLength(0);
+  });
+});
+
+describe("runMonitor — strict parser failures preserve state", () => {
+  it("records PARSE_ERROR without overwriting the snapshot or notifying", async () => {
+    const baseline = await run({ client: stubClientWith(unpublishedWeek) });
+    expect(baseline.result.status).toBe("success");
+    const before = await repo().getMealSnapshots("week:1405/09/08");
+    expect(before).toHaveLength(21);
+
+    // A malformed upstream payload is rejected by the strict parser.
+    const malformed = new StubPguClient(() => {
+      throw new ReservationParseError("FoodMenu is not an array (day[0].Meals[0])");
+    });
+    const telegram = new FakeTelegramNotifier();
+    const result = await runMonitor({
+      db: env.DB,
+      client: malformed,
+      telegram,
+      config: makeConfig(),
+      now: new Date("2026-11-30T12:05:00.000Z"),
+    });
+
+    expect(result).toMatchObject({
+      status: "data_error",
+      errorCode: "PARSE_ERROR",
+      skipped: false,
+      eventsGenerated: 0,
+      eventsDelivered: 0,
+    });
+    // Snapshot preserved; no publication events; no alerts.
+    expect(await repo().getMealSnapshots("week:1405/09/08")).toHaveLength(21);
+    expect(telegram.attempts).toHaveLength(0);
+    expect(telegram.alerts).toHaveLength(0);
+    const events = await env.DB.prepare(`SELECT COUNT(*) AS n FROM notification_events`).first<{ n: number }>();
+    expect(events!.n).toBe(0);
+    expect(await repo().getFlag("active_run_started_at")).toBe("");
+    expect(await repo().getLastMonitorRun()).toMatchObject({
+      status: "data_error",
+      error_code: "PARSE_ERROR",
+    });
   });
 });

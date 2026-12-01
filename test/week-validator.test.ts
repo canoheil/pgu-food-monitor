@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addJalaliDays, formatJalali, parseJalali } from "../src/pgu/week-window";
+import { unpublishedWeek } from "./helpers";
 import { WeekValidationError, validateUpcomingWeek } from "../src/pgu/week-validator";
 
 const FIRST = "1405/09/14"; // verified upcoming Saturday for NOW in client tests
@@ -13,7 +14,8 @@ function daysFrom(first: string, count = 7, mutate?: (dates: string[]) => unknow
   const finalDates = mutate ? mutate(dates) : dates;
   return finalDates.map((d) => ({
     DayDate: d,
-    Meals: [{ MealId: 1 }, { MealId: 2 }, { MealId: 3 }],
+    // Valid three-meal structure, stamped with the day's date.
+    Meals: [1, 2, 3].map((mealId) => ({ MealId: mealId, Date: d })),
   }));
 }
 
@@ -94,12 +96,98 @@ describe("validateUpcomingWeek", () => {
     expectReason(badMeals, "meal-structure");
   });
 
-  it("allows an empty Meals array (unpublished days may list none)", () => {
-    const json = daysFrom(FIRST, 7, (dates) => dates).map((d) => ({
+  it("accepts a valid unpublished week: 21 meals, empty FoodMenu arrays", () => {
+    // The real unpublished fixture: every day has all three meals (state 5)
+    // and empty FoodMenu/FoodTypeMenu arrays — never an empty Meals array.
+    expect(() => validateUpcomingWeek(unpublishedWeek, "1405/09/08")).not.toThrow();
+    const mealCount = (unpublishedWeek as Array<{ Meals: unknown[] }>).reduce(
+      (n, day) => n + day.Meals.length,
+      0,
+    );
+    expect(mealCount).toBe(21);
+    for (const day of unpublishedWeek as Array<{ Meals: Array<{ FoodMenu: unknown[] }> }>) {
+      for (const meal of day.Meals) {
+        expect(meal.FoodMenu).toEqual([]);
+      }
+    }
+  });
+
+  it("rejects an empty Meals array", () => {
+    const json = daysFrom(FIRST).map((d) => ({
       ...(d as Record<string, unknown>),
       Meals: [],
     }));
-    expect(() => validateUpcomingWeek(json, FIRST)).not.toThrow();
+    expectReason(json, "meal-structure");
+  });
+
+  it("rejects a day with only two meals", () => {
+    const json = daysFrom(FIRST).map((d, i) => {
+      if (i !== 2) return d;
+      const dayDate = (d as { DayDate: string }).DayDate;
+      return {
+        ...(d as Record<string, unknown>),
+        Meals: [1, 2].map((mealId) => ({ MealId: mealId, Date: dayDate })),
+      };
+    });
+    expectReason(json, "meal-structure");
+  });
+
+  it("rejects duplicate MealIds and missing MealId 3", () => {
+    const withDuplicates = daysFrom(FIRST).map((d, i) =>
+      i === 0
+        ? {
+            ...(d as Record<string, unknown>),
+            Meals: [
+              { MealId: 1, Date: (d as { DayDate: string }).DayDate },
+              { MealId: 2, Date: (d as { DayDate: string }).DayDate },
+              { MealId: 2, Date: (d as { DayDate: string }).DayDate },
+            ],
+          }
+        : d,
+    );
+    expectReason(withDuplicates, "meal-ids");
+
+    // Three unique ids but not {1,2,3} — MealId 3 is missing.
+    const missingThree = daysFrom(FIRST).map((d, i) =>
+      i === 0
+        ? {
+            ...(d as Record<string, unknown>),
+            Meals: [1, 2, 4].map((mealId) => ({ MealId: mealId, Date: (d as { DayDate: string }).DayDate })),
+          }
+        : d,
+    );
+    expectReason(missingThree, "meal-ids");
+  });
+
+  it("rejects a non-integer MealId", () => {
+    const json = daysFrom(FIRST).map((d, i) =>
+      i === 0
+        ? {
+            ...(d as Record<string, unknown>),
+            Meals: [
+              { MealId: 1, Date: (d as { DayDate: string }).DayDate },
+              { MealId: 2.5, Date: (d as { DayDate: string }).DayDate },
+              { MealId: 3, Date: (d as { DayDate: string }).DayDate },
+            ],
+          }
+        : d,
+    );
+    expectReason(json, "meal-ids");
+  });
+
+  it("rejects meal dates inconsistent with their parent day", () => {
+    const json = daysFrom(FIRST).map((d, i) =>
+      i === 1
+        ? {
+            ...(d as Record<string, unknown>),
+            Meals: [1, 2, 3].map((mealId) => ({
+              MealId: mealId,
+              Date: "1405/09/01", // stale date that does not match DayDate
+            })),
+          }
+        : d,
+    );
+    expectReason(json, "meal-date-mismatch");
   });
 
   it("fails loudly on an invalid expected window (programmer error)", () => {

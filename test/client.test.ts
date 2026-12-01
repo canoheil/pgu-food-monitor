@@ -62,15 +62,24 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-/** Seven synthetic day objects spanning [firstJalali, firstJalali + 6]. */
+/** Seven parser+validator-valid synthetic days spanning [firstJalali, +6]. */
 function syntheticWeek(firstJalali: string): unknown[] {
   const [y, m, d] = firstJalali.split("/").map(Number) as [number, number, number];
   const days: unknown[] = [];
   for (let i = 0; i < 7; i++) {
-    // Sufficient for window validation: DayDate + meal structure.
+    const date = formatJalali(addJalaliDays({ jy: y, jm: m, jd: d }, i));
     days.push({
-      DayDate: formatJalali(addJalaliDays({ jy: y, jm: m, jd: d }, i)),
-      Meals: [{ MealId: 1 }, { MealId: 2 }, { MealId: 3 }],
+      DayDate: date,
+      // Verified structure: exactly three meals (1/2/3), each dated like its
+      // day; unpublished meals carry empty menus (never a missing array).
+      Meals: [1, 2, 3].map((mealId) => ({
+        MealId: mealId,
+        Date: date,
+        MealState: 5,
+        FoodMenu: [],
+        FoodTypeMenu: [],
+        FoodCountLimit: [],
+      })),
     });
   }
   return days;
