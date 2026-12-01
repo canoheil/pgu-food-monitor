@@ -75,7 +75,11 @@ async function cmdStatus(ctx: CommandContext): Promise<CommandResult> {
 
   const enabled = ctx.config.monitorEnabled;
   const paused = pauseFlag === "false";
-  const live = ctx.config.pgu.enabled && !!ctx.config.pgu.cookie;
+  // "Live" means the client can make authenticated requests: either a static
+  // session or account credentials for automated login are configured.
+  const live =
+    ctx.config.pgu.enabled &&
+    (!!ctx.config.pgu.cookie || !!(ctx.config.pgu.login?.username && ctx.config.pgu.login?.password));
 
   const statusLine = [
     `🟢 مانیتور فعال: ${enabled ? "بله" : "خیر"}`,

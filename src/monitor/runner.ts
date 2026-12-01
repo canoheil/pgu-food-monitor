@@ -5,6 +5,7 @@ import {
   PguClient,
   PguClientDisabledError,
   PguEmptyResponseError,
+  PguLoginFailedError,
   PguNetworkError,
   PguRateLimitError,
 } from "../pgu/client";
@@ -247,6 +248,17 @@ async function handleClientError(
       `احراز هویت سامانه پگو ناموفق بود (کد ${err.status}). نشست ممکن است منقضی شده باشد.`,
     );
     return { status: "auth_error", errorCode: `AUTH_${err.status}` };
+  }
+  if (err instanceof PguLoginFailedError) {
+    // Automated login failed — sanitized reason code only.
+    await notifyAuthIssue(
+      repo,
+      telegram,
+      nowIso,
+      `PGU_${err.code}`,
+      "ورود خودکار به سامانه پگو ناموفق بود. اعتبار حساب یا جریان لاگین را بررسی کنید.",
+    );
+    return { status: "auth_error", errorCode: err.code };
   }
   if (err instanceof PguRateLimitError) {
     return { status: "rate_limited", errorCode: "RATE_LIMITED" };

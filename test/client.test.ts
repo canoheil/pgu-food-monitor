@@ -97,13 +97,69 @@ describe("PguClient — disabled and missing credentials", () => {
     const { fetchFn, calls } = recordingFetch([jsonResponse(publishedWeek)]);
     const noCookie = new PguClient(cfg({ cookie: undefined }));
     await expect(noCookie.fetchReservation(fetchFn)).rejects.toBeInstanceOf(PguAuthMissingError);
-    const noXsrf = new PguClient(cfg({ xsrfToken: undefined }));
-    await expect(noXsrf.fetchReservation(fetchFn)).rejects.toBeInstanceOf(PguAuthMissingError);
     expect(calls).toHaveLength(0);
+  });
+
+  it("treats a missing XSRF token as optional for GET requests", async () => {
+    const { fetchFn, calls } = recordingFetch([jsonResponse(upcomingWeek)]);
+    const noXsrf = new PguClient(cfg({ xsrfToken: undefined }));
+    await expect(noXsrf.fetchReservation(fetchFn, NOW)).resolves.toBeDefined();
+    expect(calls).toHaveLength(1);
   });
 });
 
 describe("PguClient — request construction", () => {
+  it("establishes a session via automated login when no static cookie exists", async () => {
+    // Scripted sequence: reservation fetch without a cookie is never attempted;
+    // the client logs in first, then fetches the reservation.
+    const loginPage = new Response(
+      `<script id='modelJson' type='application/json'>{"loginUrl":"/identity/login?signin=abc","antiForgery":{"name":"idsrv.xsrf","value":"x"}}</script>`,
+      { status: 200, headers: { "Content-Type": "text/html" } },
+    );
+    const authorizeForm = new Response(
+      `<form method="post" action="https://self.pgu.ac.ir/"><input type="hidden" name="id_token" value="tok" /></form>`,
+      { status: 200, headers: { "Content-Type": "text/html" } },
+    );
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    let i = 0;
+    const responses: Response[] = [
+      new Response(null, { status: 302, headers: { Location: "/identity/login?signin=abc" } }),
+      loginPage,
+      new Response(null, { status: 302, headers: { Location: "/identity/connect/authorize?cb=1" } }),
+      authorizeForm,
+      new Response(null, {
+        status: 302,
+        headers: { Location: "/", "Set-Cookie": "JahangostarSetare=SESSION" },
+      }),
+      new Response("<html>app</html>", { status: 200, headers: { "Content-Type": "text/html" } }),
+      jsonResponse(upcomingWeek),
+    ];
+    const fetchFn: typeof fetch = async (input, init) => {
+      calls.push({ url: String(input), init: init ?? undefined });
+      const res = responses[i];
+      i += 1;
+      if (!res) throw new Error("no scripted response");
+      return res;
+    };
+
+    const client = new PguClient(
+      cfg({
+        cookie: undefined,
+        xsrfToken: undefined,
+        login: { username: "user", password: "pass" },
+      }),
+    );
+    const days = await client.fetchReservation(fetchFn, NOW);
+    expect(days).toBeDefined();
+
+    // First outbound call is the login flow root, NOT the reservation API.
+    expect(calls[0]?.url).toBe("https://self.pgu.ac.ir/");
+    const reservationCalls = calls.filter((c) => c.url.includes("/api/v0/Reservation"));
+    expect(reservationCalls).toHaveLength(1);
+    // The reservation request carries the session cookie from the login flow.
+    expect(reservationCalls[0]?.init?.headers).toMatchObject({ Cookie: expect.stringContaining("JahangostarSetare") });
+  });
+
   it("uses redirect: manual so auth redirects are detected, not followed", async () => {
     const redirect = new Response(null, {
       status: 302,

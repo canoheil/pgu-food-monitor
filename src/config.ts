@@ -39,6 +39,10 @@ export function loadConfig(env: Env): AppConfig {
     reservationPath: env.PGU_RESERVATION_PATH || "/api/v0/Reservation",
     cookie: env.PGU_COOKIE,
     xsrfToken: env.PGU_X_XSRF_TOKEN,
+    login:
+      env.PGU_USERNAME && env.PGU_PASSWORD
+        ? { username: env.PGU_USERNAME, password: env.PGU_PASSWORD }
+        : undefined,
     referer: env.PGU_REFERER,
     accept: "application/json, text/plain, */*",
   };

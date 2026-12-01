@@ -1,3 +1,4 @@
+
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "pgu-food-monitor",
@@ -10,9 +11,8 @@
     {
       "binding": "DB",
       "database_name": "pgu-food-monitor",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
-      "migrations_dir": "./src/db/migrations",
-      "preview_database_id": "REPLACE_WITH_YOUR_PREVIEW_D1_DATABASE_ID"
+      "database_id": "f18c02b1-df67-4671-8768-00259772dfd6",
+      "migrations_dir": "./src/db/migrations"
     }
   ],
   "vars": {
@@ -20,11 +20,11 @@
     "PGU_RESERVATION_PATH": "/api/v0/Reservation",
     "PGU_REFERER": "https://self.pgu.ac.ir/",
     "TELEGRAM_API_BASE": "https://api.telegram.org",
-    "MONITOR_ENABLED": "false"
+    "MONITOR_ENABLED": "true"
   },
-  // Cron triggers run in UTC. Every 5 minutes = a monitor cycle attempt;
-  // MONITOR_ENABLED=false keeps live polling off until verified.
   "triggers": {
-    "crons": ["*/5 * * * *"]
+    "crons": [
+      "*/5 * * * *"
+    ]
   }
 }

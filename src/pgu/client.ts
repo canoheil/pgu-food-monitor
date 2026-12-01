@@ -3,6 +3,10 @@ import { parseReservationResponse } from "./parser";
 import type { ReservationResponse } from "./types";
 import { upcomingWeekWindow } from "./week-window";
 import { validateUpcomingWeek } from "./week-validator";
+import { loginPgu, PguLoginFailedError } from "./login";
+
+// Re-exported so monitor code has a single import surface for the PGU errors.
+export { PguLoginFailedError };
 
 // --- Error taxonomy -------------------------------------------------------
 // All errors carry ONLY sanitized information (status codes, error classes).
@@ -58,6 +62,12 @@ export interface PguClientConfig {
   xsrfToken?: string;
   referer?: string;
   accept?: string;
+  /**
+   * Account credentials for automated login (user-approved). When set, an
+   * authentication failure triggers a fresh login and exactly one retry;
+   * the resulting session cookie replaces the static one in memory only.
+   */
+  login?: { username: string; password: string };
 }
 
 /**
@@ -84,13 +94,20 @@ export class PguClient {
    * @param now injection point for deterministic date calculation (tests)
    */
   async fetchReservation(
-    fetchFn: typeof fetch = fetch,
+    // Workers runtime: the global fetch must keep its `this` (global scope);
+    // passing it unbound throws "Illegal invocation" when called later.
+    fetchFn: typeof fetch = fetch.bind(globalThis),
     now: Date = new Date(),
   ): Promise<ReservationResponse> {
     if (!this.config.enabled) {
       throw new PguClientDisabledError();
     }
-    if (!this.config.cookie || !this.config.xsrfToken) {
+    const canAutoLogin = !!(
+      this.config.login?.username && this.config.login?.password
+    );
+    // A missing static cookie is fine when auto-login can establish a session;
+    // without any credential path the monitor must report AUTH_MISSING.
+    if (!this.config.cookie && !canAutoLogin) {
       throw new PguAuthMissingError();
     }
 
@@ -104,9 +121,69 @@ export class PguClient {
       navigation: navigation.navigation,
     });
 
+    // No static cookie but credentials configured: establish a session first.
+    if (!this.config.cookie && canAutoLogin) {
+      this.config.cookie = await loginPgu(
+        {
+          baseUrl: this.config.baseUrl,
+          username: this.config.login!.username,
+          password: this.config.login!.password,
+          referer: this.config.referer,
+        },
+        fetchFn,
+      );
+    }
+
+    try {
+      return await this.fetchOnce(
+        url,
+        this.config.cookie,
+        this.config.xsrfToken,
+        fetchFn,
+        window.upcomingSaturday,
+      );
+    } catch (err) {
+      // Auto-login: on an authentication failure with credentials configured,
+      // establish a fresh session and retry exactly ONCE. The fresh cookie
+      // replaces the stale one in memory only (never persisted or logged).
+      if (err instanceof PguAuthError && canAutoLogin) {
+        const freshCookie = await loginPgu(
+          {
+            baseUrl: this.config.baseUrl,
+            username: this.config.login!.username,
+            password: this.config.login!.password,
+            referer: this.config.referer,
+          },
+          fetchFn,
+        );
+        this.config.cookie = freshCookie;
+        return await this.fetchOnce(
+          url,
+          freshCookie,
+          this.config.xsrfToken,
+          fetchFn,
+          window.upcomingSaturday,
+        );
+      }
+      throw err;
+    }
+  }
+
+  /** One reservation fetch attempt with the given session cookie. */
+  private async fetchOnce(
+    url: string,
+    cookie: string | undefined,
+    xsrfToken: string | undefined,
+    fetchFn: typeof fetch,
+    upcomingSaturday: string,
+  ): Promise<ReservationResponse> {
+    if (!cookie) {
+      throw new PguAuthMissingError();
+    }
+
     const headers = buildReservationHeaders({
-      cookie: this.config.cookie,
-      xsrfToken: this.config.xsrfToken,
+      cookie,
+      xsrfToken,
       referer: this.config.referer,
       accept: this.config.accept,
     });
@@ -116,6 +193,7 @@ export class PguClient {
       // Do not follow redirects: an auth redirect (302 -> OIDC) must be
       // detected as an authentication failure, NOT as an empty menu.
       res = await fetchFn(url, {
+        signal: AbortSignal.timeout(30_000),
         method: "GET",
         headers,
         redirect: "manual",
@@ -156,7 +234,7 @@ export class PguClient {
     // Window validation AFTER shape parsing: the payload must be exactly the
     // seven-day upcoming week we asked for. On failure the sanitized reason
     // code is recorded upstream and no snapshot/notification work happens.
-    validateUpcomingWeek(json, window.upcomingSaturday);
+    validateUpcomingWeek(json, upcomingSaturday);
     return days;
   }
 }

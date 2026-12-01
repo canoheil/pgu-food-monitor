@@ -14,8 +14,20 @@ Login may involve CAPTCHA, a 4-digit OTP/2FA, or external SSO.
 
 ## Design decisions
 
-- **No automated login.** The system does not bypass CAPTCHA/OTP, does not
-  invent an unattended login mechanism, and never asks for a password.
+- **Automated login (user-approved 2026-12-01).** The account's login flow is
+  a plain username/password form with **no CAPTCHA and no OTP** observed, so
+  the Worker performs the full IdentityServer4 flow itself when credentials
+  are configured (`PGU_USERNAME` / `PGU_PASSWORD` secrets):
+  1. `GET /` → follow redirects manually to the login page.
+  2. Parse the page's `modelJson` block (`loginUrl`, `idsrv.xsrf` field).
+  3. `POST` username + password + anti-forgery field (form-urlencoded).
+  4. Follow the OIDC round-trip (authorize → `form_post` `id_token` page →
+     POST to the redirect URI) and collect the app session cookie.
+  On an authentication failure during data fetch the Worker logs in once and
+  retries exactly once. The fresh cookie lives in memory only — never in D1,
+  never in logs. Login failures surface as sanitized `LOGIN_*` codes.
+  CAPTCHA (`havecaptcha != 0`) or 2FA pages are detected and reported as
+  `LOGIN_REJECTED` — they are never solved or bypassed.
 - **Session supplied as secrets.** A human obtains a fresh authenticated
   session in a browser and provides two Worker secrets:
   - `PGU_COOKIE`

@@ -22,9 +22,9 @@ describe("HTTP routes", () => {
     expect(res.headers.get("Content-Type")).toContain("application/json");
     const body = (await res.json()) as Record<string, unknown>;
     expect(body).toMatchObject({
-      monitorEnabled: false, // MONITOR_ENABLED=false in wrangler.jsonc
+      monitorEnabled: true, // MONITOR_ENABLED=true in wrangler.jsonc (approved live monitoring)
       paused: false,
-      liveClientEnabled: false,
+      liveClientEnabled: true,
       lastRun: null,
       targetWeek: null,
     });
@@ -83,16 +83,18 @@ describe("HTTP routes", () => {
 
 describe("scheduled (cron) handler", () => {
   it("runs safely while monitoring is disabled and performs no upstream fetch", async () => {
-    await handleScheduled(env);
+    // The disabled gate short-circuits before any run is recorded; monitoring
+    // is enabled in wrangler.jsonc, so the disabled path is exercised via an
+    // explicit env override.
+    await handleScheduled({ ...env, MONITOR_ENABLED: "false" });
     const repo = new Repository(env.DB);
-    // Disabled gate short-circuits before any run is recorded.
     expect(await repo.getLastMonitorRun()).toBeNull();
     expect(await repo.getLatestWeek()).toBeNull();
     expect(await repo.getFlag("active_run_started_at")).toBe("");
   });
 
   it("is wired on the worker export", async () => {
-    await worker.scheduled(createScheduledController(), env);
+    await worker.scheduled(createScheduledController(), { ...env, MONITOR_ENABLED: "false" });
     const repo = new Repository(env.DB);
     expect(await repo.getLastMonitorRun()).toBeNull();
   });

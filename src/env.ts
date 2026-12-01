@@ -17,6 +17,10 @@ export interface Env {
   // --- Upstream PGU session secrets (NEVER commit real values) ---
   PGU_COOKIE?: string;
   PGU_X_XSRF_TOKEN?: string;
+  // Account credentials for automated login (user-approved). When both are
+  // set, the Worker establishes its own session on authentication failure.
+  PGU_USERNAME?: string;
+  PGU_PASSWORD?: string;
 
   // --- Telegram ---
   TELEGRAM_BOT_TOKEN: string;
