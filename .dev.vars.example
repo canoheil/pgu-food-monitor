@@ -9,14 +9,13 @@
 PGU_COOKIE=
 PGU_X_XSRF_TOKEN=
 
-# --- Upstream request configuration (UNVERIFIED) -----------------------------
-# These describe the upcoming-week request. Do NOT enable live monitoring
-# until the exact query parameters and authentication are verified.
+# --- Upstream request configuration -----------------------------------------
+# The upcoming-week query (lastdate = current Saturday in Asia/Tehran,
+# navigation = 7) is computed automatically — nothing to configure here.
+# Do NOT enable live monitoring until authenticated fetching is verified.
 PGU_BASE_URL=https://self.pgu.ac.ir
 PGU_RESERVATION_PATH=/api/v0/Reservation
 PGU_REFERER=https://self.pgu.ac.ir/
-PGU_QUERY_LASTDATE=
-PGU_QUERY_NAVIGATION=
 
 # --- Telegram ---------------------------------------------------------------
 TELEGRAM_BOT_TOKEN=

@@ -9,6 +9,7 @@ import {
   PguRateLimitError,
 } from "../pgu/client";
 import { ReservationParseError } from "../pgu/parser";
+import { WeekValidationError } from "../pgu/week-validator";
 import {
   contentHashOf,
   deserializeNormalizedMeal,
@@ -256,6 +257,11 @@ async function handleClientError(
   if (err instanceof ReservationParseError) {
     return { status: "data_error", errorCode: "PARSE_ERROR" };
   }
+  if (err instanceof WeekValidationError) {
+    // Sanitized reason code only — the snapshot stays untouched and no
+    // publication events are generated for an invalid window.
+    return { status: "data_error", errorCode: "WEEK_VALIDATION" };
+  }
   if (err instanceof PguNetworkError) {
     return { status: "data_error", errorCode: "NETWORK" };
   }
@@ -354,7 +360,9 @@ export async function runMonitor(params: RunMonitorParams): Promise<MonitorResul
     // 5. Fetch upstream.
     let days: Awaited<ReturnType<PguClient["fetchReservation"]>>;
     try {
-      days = await params.client.fetchReservation();
+      // The client computes the upcoming-week window from `now` (Asia/Tehran)
+      // and validates that the response matches it.
+      days = await params.client.fetchReservation(fetch, now);
     } catch (err) {
       const handled = await handleClientError(err, repo, params.telegram, nowIso);
       status = handled.status;
