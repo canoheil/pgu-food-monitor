@@ -18,8 +18,9 @@ import type { NotificationEventRecord } from "../src/monitor/types";
 import unpublishedWeek from "./fixtures/unpublished-week.json";
 import publishedWeek from "./fixtures/published-week.json";
 import mixedWeek from "./fixtures/mixed-week.json";
+import upcomingWeek from "./fixtures/upcoming-week.json";
 
-export { unpublishedWeek, publishedWeek, mixedWeek };
+export { unpublishedWeek, publishedWeek, mixedWeek, upcomingWeek };
 
 /**
  * The Workers test pool exposes bindings through `cloudflare:test`, typed as
@@ -96,7 +97,7 @@ export class StubPguClient extends PguClient {
     });
   }
 
-  override async fetchReservation(_fetchFn?: typeof fetch): Promise<ReservationResponse> {
+  override async fetchReservation(_fetchFn?: typeof fetch, _now?: Date): Promise<ReservationResponse> {
     this.calls += 1;
     return this.impl();
   }

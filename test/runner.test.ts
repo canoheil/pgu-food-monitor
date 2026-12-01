@@ -7,6 +7,7 @@ import {
   PguRateLimitError,
 } from "../src/pgu/client";
 import { runMonitor } from "../src/monitor/runner";
+import { WeekValidationError } from "../src/pgu/week-validator";
 import type { AppConfig } from "../src/config";
 import {
   env,
@@ -18,6 +19,7 @@ import {
   stubClientWith,
   unpublishedWeek,
   publishedWeek,
+  upcomingWeek,
   StubPguClient,
 } from "./helpers";
 
@@ -674,5 +676,73 @@ describe("runMonitor — per-recipient delivery", () => {
       `SELECT COUNT(*) AS n FROM notification_events WHERE delivery_status = 'delivered'`,
     ).first<{ n: number }>();
     expect(delivered!.n).toBe(21);
+  });
+});
+
+describe("runMonitor — window validation and week rollover", () => {
+  it("records a sanitized WEEK_VALIDATION error and preserves the snapshot", async () => {
+    const baseline = await run({ client: stubClientWith(unpublishedWeek) });
+    expect(baseline.result.status).toBe("success");
+    const snapshotsBefore = await repo().getMealSnapshots("week:1405/09/08");
+    expect(snapshotsBefore).toHaveLength(21);
+
+    // The live client rejects the response window (sanitized reason only).
+    const invalid = new StubPguClient(() => {
+      throw new WeekValidationError("first-date-mismatch");
+    });
+    const telegram = new FakeTelegramNotifier();
+    const result = await runMonitor({
+      db: env.DB,
+      client: invalid,
+      telegram,
+      config: makeConfig(),
+      now: new Date("2026-11-30T12:05:00.000Z"),
+    });
+
+    expect(result).toMatchObject({
+      status: "data_error",
+      errorCode: "WEEK_VALIDATION",
+      skipped: false,
+      eventsGenerated: 0,
+      eventsDelivered: 0,
+    });
+    // Snapshot preserved, no publication notifications, no auth alerts.
+    expect(await repo().getMealSnapshots("week:1405/09/08")).toHaveLength(21);
+    expect(telegram.attempts).toHaveLength(0);
+    expect(telegram.alerts).toHaveLength(0);
+    const events = await env.DB.prepare(`SELECT COUNT(*) AS n FROM notification_events`).first<{ n: number }>();
+    expect(events!.n).toBe(0);
+    // Lock released; the run row records the sanitized error code.
+    expect(await repo().getFlag("active_run_started_at")).toBe("");
+    expect(await repo().getLastMonitorRun()).toMatchObject({
+      status: "data_error",
+      error_code: "WEEK_VALIDATION",
+    });
+  });
+
+  it("switches monitoring to the new week window after a rollover", async () => {
+    // Week A (1405/09/08–14): baseline, then full publication.
+    await run({ client: stubClientWith(unpublishedWeek) });
+    const published = await run({ client: stubClientWith(publishedWeek) });
+    expect(published.result.eventsGenerated).toBe(21);
+    expect(published.telegram.attempts).toHaveLength(1);
+
+    // Rollover: upstream now serves the FOLLOWING window (1405/09/14–20).
+    // The new week is a fresh baseline — no duplicate alerts for its meals.
+    const rolled = await run({ client: stubClientWith(upcomingWeek) });
+    expect(rolled.result.status).toBe("success");
+    expect(rolled.result.eventsGenerated).toBe(0);
+    expect(rolled.telegram.attempts).toHaveLength(0);
+
+    // Both windows are tracked independently.
+    const weeks = await env.DB.prepare(`SELECT COUNT(*) AS n FROM monitor_weeks`).first<{ n: number }>();
+    expect(weeks!.n).toBe(2);
+    expect(await repo().getMealSnapshots("week:1405/09/14")).toHaveLength(21);
+    expect(await repo().getMealSnapshots("week:1405/09/08")).toHaveLength(21);
+
+    // Re-polling the new window generates nothing further.
+    const again = await run({ client: stubClientWith(upcomingWeek) });
+    expect(again.result.eventsGenerated).toBe(0);
+    expect(again.telegram.attempts).toHaveLength(0);
   });
 });

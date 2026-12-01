@@ -30,20 +30,11 @@ describe("loadConfig", () => {
     expect(loadConfig(makeEnv({ MONITOR_ENABLED: "true" })).pgu.enabled).toBe(true);
   });
 
-  it("never invents query parameters", () => {
+  it("carries no query-parameter configuration (window is computed dynamically)", () => {
     const config = loadConfig(makeEnv());
-    expect(config.pgu.lastdate).toBeUndefined();
-    expect(config.pgu.navigation).toBeUndefined();
-    expect(config.pgu.extraParams).toBeUndefined();
-  });
-
-  it("passes through explicitly configured query parameters", () => {
-    const config = loadConfig(
-      makeEnv({ PGU_QUERY_LASTDATE: "1405/09/14", PGU_QUERY_NAVIGATION: "-7" }),
-    );
-    expect(config.pgu.lastdate).toBe("1405/09/14");
-    expect(config.pgu.navigation).toBe("-7");
-    expect(config.pgu.extraParams).toEqual({ lastdate: "1405/09/14" });
+    expect(config.pgu).not.toHaveProperty("lastdate");
+    expect(config.pgu).not.toHaveProperty("navigation");
+    expect(config.pgu).not.toHaveProperty("extraParams");
   });
 
   it("parses admin chat ids and fills defaults", () => {

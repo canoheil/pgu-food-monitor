@@ -9,7 +9,17 @@ import {
   type PguClientConfig,
 } from "../src/pgu/client";
 import { ReservationParseError } from "../src/pgu/parser";
-import { publishedWeek } from "./helpers";
+import { WeekValidationError } from "../src/pgu/week-validator";
+import { addJalaliDays, formatJalali } from "../src/pgu/week-window";
+import { publishedWeek, upcomingWeek } from "./helpers";
+
+/**
+ * Fixed instant for deterministic window calculation: Monday 1405/09/09 in
+ * Tehran (2026-11-30 15:30 +03:30). Current Saturday = 1405/09/07, so the
+ * upcoming-week request must be `lastdate=1405/09/07&navigation=7` and a valid
+ * response spans 1405/09/14 – 1405/09/20 (the `upcoming-week` fixture).
+ */
+const NOW = new Date("2026-11-30T12:00:00.000Z");
 
 function cfg(overrides: Partial<PguClientConfig> = {}): PguClientConfig {
   return {
@@ -52,6 +62,20 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+/** Seven synthetic day objects spanning [firstJalali, firstJalali + 6]. */
+function syntheticWeek(firstJalali: string): unknown[] {
+  const [y, m, d] = firstJalali.split("/").map(Number) as [number, number, number];
+  const days: unknown[] = [];
+  for (let i = 0; i < 7; i++) {
+    // Sufficient for window validation: DayDate + meal structure.
+    days.push({
+      DayDate: formatJalali(addJalaliDays({ jy: y, jm: m, jd: d }, i)),
+      Meals: [{ MealId: 1 }, { MealId: 2 }, { MealId: 3 }],
+    });
+  }
+  return days;
+}
+
 describe("PguClient — disabled and missing credentials", () => {
   it("never performs a request while the live client is disabled", async () => {
     const { fetchFn, calls } = recordingFetch([jsonResponse(publishedWeek)]);
@@ -84,9 +108,9 @@ describe("PguClient — request construction", () => {
   });
 
   it("sends session credentials in headers and no request body", async () => {
-    const { fetchFn, calls } = recordingFetch([jsonResponse(publishedWeek)]);
+    const { fetchFn, calls } = recordingFetch([jsonResponse(upcomingWeek)]);
     const client = new PguClient(cfg());
-    await client.fetchReservation(fetchFn);
+    await client.fetchReservation(fetchFn, NOW);
     const headers = new Headers(calls[0]!.init?.headers);
     expect(headers.get("Cookie")).toBe("session=synthetic");
     expect(headers.get("X-XSRF-Token")).toBe("synthetic-token");
@@ -96,35 +120,74 @@ describe("PguClient — request construction", () => {
     expect(calls[0]!.init?.body).toBeUndefined();
   });
 
-  it("builds the URL strictly from configuration (no invented query params)", async () => {
-    const { fetchFn, calls } = recordingFetch([jsonResponse(publishedWeek)]);
+  it("always requests the computed upcoming week (lastdate + navigation=7)", async () => {
+    const { fetchFn, calls } = recordingFetch([jsonResponse(upcomingWeek)]);
     const client = new PguClient(cfg());
-    await client.fetchReservation(fetchFn);
+    await client.fetchReservation(fetchFn, NOW);
     const url = new URL(calls[0]!.url);
     expect(url.origin).toBe("https://self.pgu.ac.ir");
     expect(url.pathname).toBe("/api/v0/Reservation");
-    // Without verified lastdate/navigation values, NO query string is added.
-    expect(url.search).toBe("");
+    // Verified rule: lastdate = current Iranian week's Saturday, navigation = 7.
+    expect(url.searchParams.get("lastdate")).toBe("1405/09/07");
+    expect(url.searchParams.get("navigation")).toBe("7");
+    expect([...url.searchParams.keys()].sort()).toEqual(["lastdate", "navigation"]);
   });
 
-  it("includes configured lastdate/navigation only when explicitly supplied", async () => {
-    const { fetchFn, calls } = recordingFetch([jsonResponse(publishedWeek)]);
-    const client = new PguClient(cfg({ lastdate: "1405/09/07", navigation: "-7" }));
-    await client.fetchReservation(fetchFn);
+  it("repeats the identical upcoming-week URL across polls of the same week", async () => {
+    const { fetchFn, calls } = recordingFetch([jsonResponse(upcomingWeek), jsonResponse(upcomingWeek)]);
+    const client = new PguClient(cfg());
+    await client.fetchReservation(fetchFn, NOW);
+    await client.fetchReservation(fetchFn, NOW);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.url).toBe(calls[1]!.url);
+  });
+
+  it("advances the window automatically after the Tehran week rolls over", async () => {
+    // Saturday 1405/09/14 in Tehran (2026-12-05 12:00 UTC): the current week
+    // is now 1405/09/14, so the upcoming week becomes 1405/09/21 – 1405/09/27.
+    const rolledWindow = syntheticWeek("1405/09/21");
+    const { fetchFn, calls } = recordingFetch([jsonResponse(rolledWindow)]);
+    const client = new PguClient(cfg());
+    await client.fetchReservation(fetchFn, new Date("2026-12-05T12:00:00.000Z"));
     const url = new URL(calls[0]!.url);
-    expect(url.searchParams.get("lastdate")).toBe("1405/09/07");
-    expect(url.searchParams.get("navigation")).toBe("-7");
-    expect([...url.searchParams.keys()].sort()).toEqual(["lastdate", "navigation"]);
+    expect(url.searchParams.get("lastdate")).toBe("1405/09/14");
+    expect(url.searchParams.get("navigation")).toBe("7");
+    expect(calls[0]!.url).toContain("lastdate=1405%2F09%2F14");
   });
 });
 
 describe("PguClient — response handling", () => {
   it("parses a valid authenticated response into seven days", async () => {
-    const { fetchFn } = recordingFetch([jsonResponse(publishedWeek)]);
+    const { fetchFn } = recordingFetch([jsonResponse(upcomingWeek)]);
     const client = new PguClient(cfg());
-    const days = await client.fetchReservation(fetchFn);
+    const days = await client.fetchReservation(fetchFn, NOW);
     expect(days).toHaveLength(7);
     expect(days[0]!.Meals).toHaveLength(3);
+  });
+
+  it("rejects a response outside the requested window with a sanitized reason", async () => {
+    // publishedWeek spans 1405/09/08–14 — a Sunday-start window that never
+    // matches the requested upcoming Saturday (1405/09/14). Two scripted
+    // responses because a Response body can only be consumed once.
+    const { fetchFn } = recordingFetch([jsonResponse(publishedWeek), jsonResponse(publishedWeek)]);
+    const client = new PguClient(cfg());
+    await expect(client.fetchReservation(fetchFn, NOW)).rejects.toMatchObject({
+      name: "WeekValidationError",
+      reason: "first-date-mismatch",
+    });
+    await expect(
+      client.fetchReservation(fetchFn, NOW),
+    ).rejects.toBeInstanceOf(WeekValidationError);
+  });
+
+  it("rejects an incomplete seven-day window instead of treating it as unpublished", async () => {
+    const sixDays = (upcomingWeek as unknown[]).slice(0, 6);
+    const { fetchFn } = recordingFetch([jsonResponse(sixDays)]);
+    const client = new PguClient(cfg());
+    await expect(client.fetchReservation(fetchFn, NOW)).rejects.toMatchObject({
+      name: "WeekValidationError",
+      reason: "length",
+    });
   });
 
   it("classifies redirects as authentication failure, never as an empty menu", async () => {
