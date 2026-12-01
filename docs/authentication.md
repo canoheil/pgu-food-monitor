@@ -55,8 +55,8 @@ Login may involve CAPTCHA, a 4-digit OTP/2FA, or external SSO.
 
 1. Obtain a **fresh** session (never reuse exposed values).
 2. Set `PGU_COOKIE` and `PGU_X_XSRF_TOKEN` via `wrangler secret put`.
-3. Configure the upcoming-week query explicitly if verified
-   (`PGU_QUERY_LASTDATE` / `PGU_QUERY_NAVIGATION`) — leave empty otherwise;
-   no parameters are invented.
+3. No query configuration is needed: the Worker computes the upcoming-week
+   request automatically (`lastdate` = current Iranian week's Saturday in
+   `Asia/Tehran`, `navigation=7`) and validates the response window.
 4. Run `/check` from an admin chat and confirm a `success` run in `/status`.
 5. Only then set `"MONITOR_ENABLED": "true"` in `wrangler.jsonc` and redeploy.

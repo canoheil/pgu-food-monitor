@@ -13,8 +13,6 @@ export interface Env {
   PGU_BASE_URL: string;
   PGU_RESERVATION_PATH: string;
   PGU_REFERER: string;
-  PGU_QUERY_LASTDATE?: string;
-  PGU_QUERY_NAVIGATION?: string;
 
   // --- Upstream PGU session secrets (NEVER commit real values) ---
   PGU_COOKIE?: string;

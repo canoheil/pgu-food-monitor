@@ -40,11 +40,6 @@ export function loadConfig(env: Env): AppConfig {
     cookie: env.PGU_COOKIE,
     xsrfToken: env.PGU_X_XSRF_TOKEN,
     referer: env.PGU_REFERER,
-    lastdate: env.PGU_QUERY_LASTDATE,
-    navigation: env.PGU_QUERY_NAVIGATION,
-    extraParams: env.PGU_QUERY_LASTDATE
-      ? { lastdate: env.PGU_QUERY_LASTDATE }
-      : undefined,
     accept: "application/json, text/plain, */*",
   };
 

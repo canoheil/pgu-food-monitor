@@ -10,6 +10,8 @@ Telegram webhook.
                  │                 │ 1. lock + pause/enabled gates                         │
                  │                 │ 2. retry failed/stale notification deliveries         │
                  │                 │ 3. PguClient.fetchReservation()  ──► self.pgu.ac.ir    │
+                 │                 │      · window = upcoming week (Tehran now, +7 days)    │
+                 │                 │      · response validated against that window          │
                  │                 │ 4. normalizeWeek → diffMeal (vs D1 snapshot)          │
                  │                 │ 5. generateEvents → deduplicateEvents                │
                  │                 │ 6. persist snapshots/events → Telegram sendEvents     │
@@ -29,9 +31,11 @@ Telegram webhook.
 
 | Module | Responsibility |
 | --- | --- |
-| `pgu/client.ts` | Authenticated fetch with `redirect: "manual"`; error taxonomy (`disabled` / `auth missing` / `auth` / `rate limit` / `network` / `empty` / `parse`). Sanitized errors only. |
-| `pgu/query-builder.ts` | URL/headers built strictly from configuration. No invented query parameters. |
-| `pgu/parser.ts` | Strict validation of the 7-day payload; strips `LastReserved` and any personal data. |
+| `pgu/client.ts` | Authenticated fetch with `redirect: "manual"`; error taxonomy (`disabled` / `auth missing` / `auth` / `rate limit` / `network` / `empty` / `parse` / `week validation`). Sanitized errors only. |
+| `pgu/query-builder.ts` | Verified navigation rule (`Target = Selected + NavigationDays`): upcoming week sends `lastdate` = current Saturday, `navigation=7`; headers built from configuration. |
+| `pgu/week-window.ts` | `Asia/Tehran` civil date → Saturday of the current Iranian week → Jalali `YYYY/MM/DD` (via `jalaali-js`); expected response window = upcoming Saturday … +6. |
+| `pgu/week-validator.ts` | Accepts only the exact seven-day requested window (count, validity, uniqueness, consecutiveness, first/last dates, meal structure); throws sanitized reason codes. |
+| `pgu/parser.ts` | Strict structural validation of the payload; strips `LastReserved` and any personal data. |
 | `pgu/normalizer.ts` | Flattens `FoodMenu × SelfMenu` into offerings keyed `date\|mealId\|foodId\|selfId`; stable sort; deterministic content hash (FNV-1a). |
 | `pgu/state-classifier.ts` | `MealState` → `UNPUBLISHED / RESERVATION_OPEN / OUTSIDE_SCHEDULE / UNKNOWN` plus independent `hasPublishedMenu`. |
 | `monitor/diff-engine.ts` | Pure previous-vs-current comparison. Baseline (`prev = null`) reports **no** changes. |
@@ -44,7 +48,7 @@ Telegram webhook.
 ## Event lifecycle
 
 1. Diff detects a meaningful change → `generateEvents` builds records with
-   deterministic keys (`type|date|mealId|<content signature>`).
+   deterministic keys (`type|date|mealId|r<prevRevision>|<content hash>`).
 2. `deduplicateEvents` filters keys already recorded as handled.
 3. Records inserted as `pending`, sent to Telegram, then marked `delivered` or
    `failed`.

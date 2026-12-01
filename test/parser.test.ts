@@ -88,14 +88,123 @@ describe("parseReservationResponse", () => {
     expect(() => parseReservationResponse([[]])).toThrow(ReservationParseError);
   });
 
-  it("tolerates missing optional meal fields with safe defaults", () => {
+  it("keeps scalar defaults for optional meal fields but requires array fields", () => {
     const days = parseReservationResponse([
-      { DayDate: "1405/09/08", Meals: [{ MealId: 2, MealState: 0 }] },
+      {
+        DayDate: "1405/09/08",
+        Meals: [
+          { MealId: 2, MealState: 0, FoodMenu: [], FoodTypeMenu: [], FoodCountLimit: [] },
+        ],
+      },
     ]);
     const meal = days[0]!.Meals[0]!;
     expect(meal.FoodMenu).toEqual([]);
-    expect(meal.FoodCountLimit).toEqual([]);
     expect(meal.MealStateTitle).toBe("");
     expect(meal.CanChangeSelf).toBe(false);
+  });
+
+  it("rejects a meal missing its FoodMenu array", () => {
+    expect(() =>
+      parseReservationResponse([
+        { DayDate: "1405/09/08", Meals: [{ MealId: 1, FoodTypeMenu: [], FoodCountLimit: [] }] },
+      ]),
+    ).toThrow(ReservationParseError);
+  });
+
+  it("rejects a FoodMenu of the wrong type", () => {
+    expect(() =>
+      parseReservationResponse([
+        {
+          DayDate: "1405/09/08",
+          Meals: [{ MealId: 1, FoodMenu: "none", FoodTypeMenu: [], FoodCountLimit: [] }],
+        },
+      ]),
+    ).toThrow(ReservationParseError);
+    expect(() =>
+      parseReservationResponse([
+        {
+          DayDate: "1405/09/08",
+          Meals: [{ MealId: 1, FoodMenu: null, FoodTypeMenu: [], FoodCountLimit: [] }],
+        },
+      ]),
+    ).toThrow(ReservationParseError);
+  });
+
+  it("rejects missing or malformed SelfMenu on a food item", () => {
+    const meal = { MealId: 1, FoodMenu: [], FoodTypeMenu: [], FoodCountLimit: [] };
+    // Missing SelfMenu inside a food entry:
+    expect(() =>
+      parseReservationResponse([
+        {
+          DayDate: "1405/09/08",
+          Meals: [
+            {
+              ...meal,
+              FoodMenu: [{ FoodId: 1, FoodName: "x", PictureUrl: [] }],
+            },
+          ],
+        },
+      ]),
+    ).toThrow(ReservationParseError);
+    // SelfMenu of the wrong type:
+    expect(() =>
+      parseReservationResponse([
+        {
+          DayDate: "1405/09/08",
+          Meals: [
+            {
+              ...meal,
+              FoodMenu: [{ FoodId: 1, FoodName: "x", PictureUrl: [], SelfMenu: {} }],
+            },
+          ],
+        },
+      ]),
+    ).toThrow(ReservationParseError);
+  });
+
+  it("rejects missing or malformed Meals / FoodTypeMenu / FoodCountLimit / PictureUrl", () => {
+    const base = { DayDate: "1405/09/08" };
+    // Meals missing entirely:
+    expect(() => parseReservationResponse([base])).toThrow(ReservationParseError);
+    // Meals of the wrong type:
+    expect(() => parseReservationResponse([{ ...base, Meals: "none" }])).toThrow(ReservationParseError);
+    // Meal arrays of the wrong type:
+    const badMeal = (over: Record<string, unknown>) => [
+      { ...base, Meals: [{ MealId: 1, FoodMenu: [], FoodTypeMenu: [], FoodCountLimit: [], ...over }] },
+    ];
+    expect(() => parseReservationResponse(badMeal({ FoodTypeMenu: 7 }))).toThrow(ReservationParseError);
+    expect(() => parseReservationResponse(badMeal({ FoodCountLimit: "lots" }))).toThrow(ReservationParseError);
+    expect(() =>
+      parseReservationResponse(
+        badMeal({ FoodMenu: [{ FoodId: 1, FoodName: "x", PictureUrl: "img.png", SelfMenu: [] }] }),
+      ),
+    ).toThrow(ReservationParseError);
+    // Non-object meal element:
+    expect(() => parseReservationResponse([{ ...base, Meals: [null] }])).toThrow(ReservationParseError);
+  });
+
+  it("sanitizes parse errors: field name and index only, never contents", () => {
+    try {
+      parseReservationResponse([
+        {
+          DayDate: "1405/09/08",
+          Meals: [
+            {
+              MealId: 1,
+              FoodMenu: "secret-menu-name",
+              FoodTypeMenu: [],
+              FoodCountLimit: [],
+            },
+          ],
+        },
+      ]);
+      expect.unreachable("expected ReservationParseError");
+    } catch (err) {
+      expect(err).toBeInstanceOf(ReservationParseError);
+      const message = (err as Error).message;
+      expect(message).toContain("FoodMenu");
+      expect(message).not.toContain("secret-menu-name");
+      expect(message).not.toMatch(/Cookie|X-XSRF|LastReserved/i);
+    }
   });
 });

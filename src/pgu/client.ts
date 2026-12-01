@@ -1,6 +1,8 @@
-import { buildReservationHeaders, buildReservationUrl } from "./query-builder";
+import { buildReservationHeaders, buildReservationUrl, weekNavigation } from "./query-builder";
 import { parseReservationResponse } from "./parser";
 import type { ReservationResponse } from "./types";
+import { upcomingWeekWindow } from "./week-window";
+import { validateUpcomingWeek } from "./week-validator";
 
 // --- Error taxonomy -------------------------------------------------------
 // All errors carry ONLY sanitized information (status codes, error classes).
@@ -55,9 +57,6 @@ export interface PguClientConfig {
   cookie?: string;
   xsrfToken?: string;
   referer?: string;
-  lastdate?: string;
-  navigation?: string;
-  extraParams?: Record<string, string>;
   accept?: string;
 }
 
@@ -72,7 +71,22 @@ export interface PguClientConfig {
 export class PguClient {
   constructor(private readonly config: PguClientConfig) {}
 
-  async fetchReservation(fetchFn: typeof fetch = fetch): Promise<ReservationResponse> {
+  /**
+   * Fetch and validate the UPCOMING week's reservation data.
+   *
+   * The request window is computed dynamically for `now` in Asia/Tehran
+   * (`lastdate` = current Saturday, `navigation = 7`); the response must be
+   * exactly that seven-day window or it is rejected with a sanitized
+   * {@link import("./week-validator").WeekValidationError} — never treated as
+   * an unpublished menu.
+   *
+   * @param fetchFn injectable fetch (tests)
+   * @param now injection point for deterministic date calculation (tests)
+   */
+  async fetchReservation(
+    fetchFn: typeof fetch = fetch,
+    now: Date = new Date(),
+  ): Promise<ReservationResponse> {
     if (!this.config.enabled) {
       throw new PguClientDisabledError();
     }
@@ -80,13 +94,14 @@ export class PguClient {
       throw new PguAuthMissingError();
     }
 
+    const window = upcomingWeekWindow(now);
+    const navigation = weekNavigation(window.currentWeekSaturday, 7);
     const url = buildReservationUrl({
       baseUrl: this.config.baseUrl,
       path: this.config.reservationPath,
       referer: this.config.referer,
-      lastdate: this.config.lastdate,
-      navigation: this.config.navigation,
-      extraParams: this.config.extraParams,
+      lastdate: navigation.lastdate,
+      navigation: navigation.navigation,
     });
 
     const headers = buildReservationHeaders({
@@ -137,6 +152,11 @@ export class PguClient {
     if (days.length === 0) {
       throw new PguEmptyResponseError();
     }
+
+    // Window validation AFTER shape parsing: the payload must be exactly the
+    // seven-day upcoming week we asked for. On failure the sanitized reason
+    // code is recorded upstream and no snapshot/notification work happens.
+    validateUpcomingWeek(json, window.upcomingSaturday);
     return days;
   }
 }

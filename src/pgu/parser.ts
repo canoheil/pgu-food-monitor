@@ -7,7 +7,13 @@ import type {
   SelfMenuItem,
 } from "./types";
 
-/** Thrown when the upstream payload cannot be interpreted as a reservation week. */
+/**
+ * Thrown when the upstream payload cannot be interpreted as a reservation week.
+ *
+ * Messages are SANITIZED: they carry only a field name and positional
+ * indexes (day/meal/food) — never response contents, personal data,
+ * cookies, or tokens.
+ */
 export class ReservationParseError extends Error {
   constructor(message: string) {
     super(message);
@@ -27,60 +33,90 @@ function asBoolean(v: unknown, fallback = false): boolean {
   return typeof v === "boolean" ? v : fallback;
 }
 
-function asArray<T>(v: unknown): T[] {
-  return Array.isArray(v) ? (v as T[]) : [];
+/**
+ * A field that MUST be a real array. Missing or malformed arrays are never
+ * silently coerced to `[]` — an empty array and a broken response are
+ * different things, and only the former may ever look like an unpublished
+ * menu.
+ */
+function requireArray(v: unknown, field: string, where: string): unknown[] {
+  if (!Array.isArray(v)) {
+    throw new ReservationParseError(`${field} is not an array (${where})`);
+  }
+  return v;
 }
 
-function validateSelfMenu(raw: unknown): SelfMenuItem {
-  const s = (raw ?? {}) as Record<string, unknown>;
+/** Elements of a structured array must be plain objects. */
+function requireObjectElements(arr: unknown[], field: string, where: string): Record<string, unknown>[] {
+  return arr.map((el, i) => {
+    if (typeof el !== "object" || el === null || Array.isArray(el)) {
+      throw new ReservationParseError(`${field} element is not an object (${where}[${i}])`);
+    }
+    return el as Record<string, unknown>;
+  });
+}
+
+function validateSelfMenu(raw: Record<string, unknown>): SelfMenuItem {
   return {
-    SelfId: asNumber(s["SelfId"], 0),
-    SelfName: asString(s["SelfName"]),
-    Price: asNumber(s["Price"]),
-    Yarane: asNumber(s["Yarane"]),
-    ShowPrice: asNumber(s["ShowPrice"]),
-    MaxReserveCount: asNumber(s["MaxReserveCount"]),
-    HasDailySale: asBoolean(s["HasDailySale"]),
+    SelfId: asNumber(raw["SelfId"], 0),
+    SelfName: asString(raw["SelfName"]),
+    Price: asNumber(raw["Price"]),
+    Yarane: asNumber(raw["Yarane"]),
+    ShowPrice: asNumber(raw["ShowPrice"]),
+    MaxReserveCount: asNumber(raw["MaxReserveCount"]),
+    HasDailySale: asBoolean(raw["HasDailySale"]),
   };
 }
 
-function validateFoodItem(raw: unknown): FoodItem {
-  const f = (raw ?? {}) as Record<string, unknown>;
+function validateFoodItem(raw: Record<string, unknown>, where: string): FoodItem {
+  const pictureUrl = requireArray(raw["PictureUrl"], "PictureUrl", where);
+  pictureUrl.forEach((p, i) => {
+    if (typeof p !== "string") {
+      throw new ReservationParseError(`PictureUrl element is not a string (${where}[${i}])`);
+    }
+  });
+  const selfMenu = requireArray(raw["SelfMenu"], "SelfMenu", where);
+
   return {
-    FoodId: asNumber(f["FoodId"]),
-    FoodName: asString(f["FoodName"]),
-    PictureUrl: asArray<string>(f["PictureUrl"]),
-    FoodType: asNumber(f["FoodType"]),
-    Compounds: asString(f["Compounds"]),
-    FoodState: asNumber(f["FoodState"]),
-    SelfMenu: asArray<unknown>(f["SelfMenu"]).map(validateSelfMenu),
+    FoodId: asNumber(raw["FoodId"], 0),
+    FoodName: asString(raw["FoodName"]),
+    PictureUrl: pictureUrl as string[],
+    FoodType: asNumber(raw["FoodType"], 0),
+    Compounds: asString(raw["Compounds"]),
+    FoodState: asNumber(raw["FoodState"], 0),
+    SelfMenu: requireObjectElements(selfMenu, "SelfMenu", where).map(validateSelfMenu),
   };
 }
 
-function validateMeal(raw: unknown): ReservationMeal {
-  const m = (raw ?? {}) as Record<string, unknown>;
+function validateMeal(raw: Record<string, unknown>, where: string): ReservationMeal {
+  const foodCountLimit = requireArray(raw["FoodCountLimit"], "FoodCountLimit", where);
+  const foodTypeMenu = requireArray(raw["FoodTypeMenu"], "FoodTypeMenu", where);
+  const foodMenu = requireArray(raw["FoodMenu"], "FoodMenu", where);
+
   return {
-    Id: asNumber(m["Id"]),
-    Date: asString(m["Date"]),
-    MiladiDayDate: asString(m["MiladiDayDate"]),
-    DayName: asString(m["DayName"]),
-    MealId: asNumber(m["MealId"]),
-    MealName: asString(m["MealName"]),
-    MealState: asNumber(m["MealState"], -1),
-    CanChangeSelf: asBoolean(m["CanChangeSelf"]),
-    MealStateTitle: asString(m["MealStateTitle"]),
-    FoodCountLimit: asArray<Record<string, unknown>>(m["FoodCountLimit"]).map((c) => ({
-      FoodType: asNumber(c["FoodType"]),
-      PriceType: asNumber(c["PriceType"]),
-      MaxCount: asNumber(c["MaxCount"]),
-      TotalCount: asNumber(c["TotalCount"]),
+    Id: asNumber(raw["Id"], 0),
+    Date: asString(raw["Date"]),
+    MiladiDayDate: asString(raw["MiladiDayDate"]),
+    DayName: asString(raw["DayName"]),
+    MealId: asNumber(raw["MealId"], 0),
+    MealName: asString(raw["MealName"]),
+    MealState: asNumber(raw["MealState"], -1),
+    CanChangeSelf: asBoolean(raw["CanChangeSelf"]),
+    MealStateTitle: asString(raw["MealStateTitle"]),
+    FoodCountLimit: requireObjectElements(foodCountLimit, "FoodCountLimit", where).map((c) => ({
+      FoodType: asNumber(c["FoodType"], 0),
+      PriceType: asNumber(c["PriceType"], 0),
+      MaxCount: asNumber(c["MaxCount"], 0),
+      TotalCount: asNumber(c["TotalCount"], 0),
     })),
-    FoodTypeMenu: asArray<Record<string, unknown>>(m["FoodTypeMenu"]).map((t): FoodTypeMenu => ({
-      ID: asNumber(t["ID"]),
+    FoodTypeMenu: requireObjectElements(foodTypeMenu, "FoodTypeMenu", where).map((t): FoodTypeMenu => ({
+      ID: asNumber(t["ID"], 0),
       Name: asString(t["Name"]),
-      _Total: asNumber(t["_Total"]),
+      _Total: asNumber(t["_Total"], 0),
     })),
-    FoodMenu: asArray<unknown>(m["FoodMenu"]).map(validateFoodItem),
+    FoodMenu: requireObjectElements(foodMenu, "FoodMenu", where).map((f, i) =>
+      validateFoodItem(f, `${where}.FoodMenu[${i}]`),
+    ),
   };
 }
 
@@ -89,24 +125,34 @@ function validateDay(raw: unknown, index: number): ReservationDay {
     throw new ReservationParseError(`Day at index ${index} is not an object`);
   }
   const d = raw as Record<string, unknown>;
+  const where = `day[${index}]`;
+  const meals = requireArray(d["Meals"], "Meals", where);
+
   return {
-    GroupId: asNumber(d["GroupId"]),
-    DayId: asNumber(d["DayId"]),
+    GroupId: asNumber(d["GroupId"], 0),
+    DayId: asNumber(d["DayId"], 0),
     DayDate: asString(d["DayDate"]),
     MiladiDayDate: asString(d["MiladiDayDate"]),
     DayTitle: asString(d["DayTitle"]),
     DayState: asNumber(d["DayState"], -1),
     DayStateTitle: asString(d["DayStateTitle"]),
-    ActiveDay: asBoolean(d["ActiveDay"]),
-    Meals: asArray<unknown>(d["Meals"]).map((m) => validateMeal(m)),
+    ActiveDay: asBoolean(d["ActiveDay"], false),
+    Meals: requireObjectElements(meals, "Meals", where).map((m, i) =>
+      validateMeal(m, `${where}.Meals[${i}]`),
+    ),
   };
 }
 
 /**
  * Parse and sanitize the seven-day reservation response.
  *
- * Throws {@link ReservationParseError} on malformed input. The result is fully
- * sanitized: `LastReserved` and any other personal-data fields are stripped.
+ * Throws {@link ReservationParseError} on malformed input. Array fields
+ * (`Meals`, `FoodMenu`, `FoodTypeMenu`, `FoodCountLimit`, `SelfMenu`,
+ * `PictureUrl`) must be REAL arrays — missing or wrongly-typed values are
+ * rejected instead of being coerced into empty arrays (an unpublished menu
+ * has empty `FoodMenu`, but a broken response must never look like one).
+ * The result is fully sanitized: `LastReserved` and any other personal-data
+ * fields are stripped by the explicit field copy above.
  */
 export function parseReservationResponse(raw: unknown): ReservationResponse {
   if (!Array.isArray(raw)) {
